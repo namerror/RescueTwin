@@ -100,3 +100,22 @@ def test_invalid_ignition_leaves_output_path_unused(tmp_path, prepare, ignitions
     with pytest.raises(ValueError, match='[Ii]gnition'):
         prepare(run, None, None, ignitions, 7)
     assert not run.exists()
+
+
+def test_thermal_fixture_is_public_and_independent_of_camera_enablement(tmp_path, prepare, monkeypatch):
+    import prepare_policy_run
+
+    monkeypatch.setattr(prepare_policy_run, 'instrument_robot', lambda _, target, **kw: target.mkdir(parents=True))
+    thermal = dict(enabled=True, target='occluded', view='far', warm_background=True,
+                   transmission_per_m=.8, profile={})
+    enabled, baseline = tmp_path / 'enabled', tmp_path / 'baseline'
+    prepare(enabled, None, None, [], 7, thermal=thermal)
+    prepare(baseline, None, None, [], 7, thermal=thermal | {'enabled': False})
+    assert (baseline / 'world.sdf').read_bytes() == (enabled / 'world.sdf').read_bytes()
+    world = ET.parse(enabled / 'world.sdf')
+    assert float(world.findtext("world/model/link/visual[@name='screen']/plugin/temperature")) == 307.15
+    assert world.findtext('world/include/pose').split()[:2] == ['.85', '1.5']
+    config = json.loads((enabled / 'policy.json').read_text())
+    assert 'hazard_visuals' not in config and config['thermal_fixture'] == thermal
+    with pytest.raises(ValueError, match='without fire particles'):
+        prepare(tmp_path / 'mixed', None, None, [[13, 6]], 7, thermal=thermal)

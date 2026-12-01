@@ -3,6 +3,7 @@
 from argparse import ArgumentParser
 from copy import deepcopy
 import json
+import math
 from pathlib import Path
 import tempfile
 import xml.etree.ElementTree as ET
@@ -13,6 +14,7 @@ from hazard_particles import add_emitters, write_assets
 
 PUBLIC_SPAWN = (1.55, 1.5, 0.)
 DEMO_IGNITION = (13, 6)
+THERMAL_TARGETS = ('person', 'panel', 'empty', 'occluded', 'saturated', 'bars')
 
 
 def public_floor():
@@ -52,7 +54,61 @@ def synthetic():
     return scene, world
 
 
-def instrument_robot(models, target):
+def add_thermal_sensor(link):
+    sensor = element(link, 'sensor', name='policy_thermal', type='thermal')
+    element(sensor, 'pose', (.075, 0, .19, 0, 0, 0))
+    element(sensor, 'topic', '/rescuetwin/thermal')
+    element(sensor, 'always_on', 'true')
+    element(sensor, 'update_rate', '8')
+    camera = element(sensor, 'camera')
+    element(camera, 'horizontal_fov', (math.radians(57),))
+    image = element(camera, 'image')
+    element(image, 'width', '160')
+    element(image, 'height', '120')
+    element(image, 'format', 'L16')
+    clip = element(camera, 'clip')
+    element(clip, 'near', '.08')
+    element(clip, 'far', '8')
+    plugin = element(sensor, 'plugin', filename='gz-sim-thermal-sensor-system',
+                     name='gz::sim::systems::ThermalSensor')
+    element(plugin, 'resolution', '.01')
+
+
+def add_thermal_fixture(world, target, warm_background):
+    background = 307.15 if warm_background else 293.15
+    atmosphere = element(world, 'atmosphere', type='adiabatic')
+    element(atmosphere, 'temperature', '293.15')
+    element(atmosphere, 'temperature_gradient', '0')
+    model = element(world, 'model', name='bench_targets')
+    element(model, 'static', 'true')
+    link = element(model, 'link', name='targets')
+
+    def surface(name, position, size, kelvin):
+        visual = element(link, 'visual', name=name)
+        element(visual, 'pose', (*position, 0, 0, 0))
+        element(element(element(visual, 'geometry'), 'box'), 'size', size)
+        element(element(visual, 'material'), 'diffuse', (.35, .38, .39, 1))
+        plugin = element(visual, 'plugin', filename='gz-sim-thermal-system',
+                         name='gz::sim::systems::Thermal')
+        element(plugin, 'temperature', (kelvin,))
+
+    surface('background', (4.1, 1.5, .7), (.04, 1.2, 1.4), background)
+    if target in ('person', 'occluded'):
+        surface('torso', (3.45, 1.5, .38), (.16, .32, .44), 305.15)
+        surface('head', (3.45, 1.5, .69), (.14, .16, .18), 308.15)
+        for index, y in enumerate((1.42, 1.58)):
+            surface(f'leg_{index}', (3.45, y, .08), (.13, .12, .16), 303.15)
+        if target == 'occluded':
+            surface('screen', (2.5, 1.5, .7), (.04, .48, 1.4), background)
+    elif target in ('panel', 'saturated'):
+        kelvin = 453.15 if target == 'saturated' else 343.15
+        surface('panel', (3.45, 1.5, .35), (.06, .28, .30), kelvin)
+    elif target == 'bars':
+        for index, (y, width) in enumerate(((1.32, .01), (1.40, .02), (1.50, .04), (1.65, .08))):
+            surface(f'bar_{index}', (3.45, y, .34), (.03, width, .30), 305.15)
+
+
+def instrument_robot(models, target, thermal=False):
     target.mkdir(parents=True)
     source = models / 'turtlebot3_burger/model.sdf'
     tree = ET.parse(source)
@@ -84,6 +140,8 @@ def instrument_robot(models, target):
     clip = element(camera, 'clip')
     element(clip, 'near', '.08')
     element(clip, 'far', '8')
+    if thermal:
+        add_thermal_sensor(link)
     tree.write(target / 'model.sdf')
     (target / 'model.config').write_bytes((source.parent / 'model.config').read_bytes())
 
@@ -109,12 +167,17 @@ def validate_ignitions(scene, blocked, spawn_cell, ignitions):
         used.add(cell)
 
 
-def prepare(output, models, floor, ignitions, seed):
+def prepare(output, models, floor, ignitions, seed, *, thermal=None):
     if output.exists():
         raise ValueError('choose a fresh output directory')
+    if thermal and (floor is not None or ignitions):
+        raise ValueError('The thermal bench uses the public floor and geometric RGB-D without fire particles')
     if floor is None:
         scene, tree = synthetic()
         spawn = PUBLIC_SPAWN
+        if thermal and thermal['view'] == 'far':
+            spawn = (.85, 1.5, 0.)
+            tree.find('world/include/pose').text = '.85 1.5 .01 0 0 0'
     else:
         provenance = json.loads((floor / 'source.json').read_text())
         bundle = Path(provenance['bundle'])
@@ -133,6 +196,9 @@ def prepare(output, models, floor, ignitions, seed):
         map=dict(width=grid['width'], height=grid['height'], resolution=grid['resolution'],
                  origin=grid['origin'], blocked=sorted(blocked), frame='map'),
         exit_cell=scene['exits'][0]['cell'], spawn_cell=spawn_cell, seed=seed, ignitions=ignitions)
+    if thermal:
+        add_thermal_fixture(world, thermal['target'], thermal['warm_background'])
+        config['thermal_fixture'] = thermal
     if ignitions:
         add_emitters(world, grid, ignitions)
         height = scene['mesh'].get('wall_height')
@@ -141,7 +207,11 @@ def prepare(output, models, floor, ignitions, seed):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
         staged = Path(temporary) / 'run'
-        instrument_robot(models, staged / 'models/turtlebot3_burger')
+        robot_dir = staged / 'models/turtlebot3_burger'
+        if thermal and thermal['enabled']:
+            instrument_robot(models, robot_dir, thermal=True)
+        else:
+            instrument_robot(models, robot_dir)
         if floor is not None:
             source_scan = (floor / 'scan').resolve()
             (staged / 'scan').symlink_to(source_scan, target_is_directory=True)
@@ -168,8 +238,25 @@ def main():
     parser.add_argument('--floor', type=Path, help='Prepared local floor. Omit for the synthetic fixture.')
     parser.add_argument('--ignition', nargs=2, type=int, action='append', default=[])
     parser.add_argument('--seed', type=int, default=7)
+    parser.add_argument('--thermal-fixture', choices=THERMAL_TARGETS)
+    parser.add_argument('--thermal-view', choices=('near', 'far'), default='near')
+    parser.add_argument('--thermal-warm-background', action='store_true')
+    parser.add_argument('--thermal-disabled', action='store_true', help='Prepare the same fixture without thermal rendering.')
+    parser.add_argument('--lwir-transmission-per-m', type=float, default=1.)
+    parser.add_argument('--thermal-profile', type=Path, help='JSON calibration output from the thermal bench.')
     args = parser.parse_args()
-    prepare(args.output, args.model_dir, args.floor, args.ignition, args.seed)
+    thermal = None
+    if args.thermal_fixture:
+        if not 0 < args.lwir_transmission_per_m <= 1:
+            parser.error('--lwir-transmission-per-m must be in (0, 1]')
+        profile = json.loads(args.thermal_profile.read_text()) if args.thermal_profile else {}
+        thermal = dict(target=args.thermal_fixture, view=args.thermal_view,
+                       warm_background=args.thermal_warm_background, enabled=not args.thermal_disabled,
+                       transmission_per_m=args.lwir_transmission_per_m, profile=profile)
+    elif (args.thermal_view != 'near' or args.thermal_warm_background or args.thermal_disabled
+          or args.lwir_transmission_per_m != 1. or args.thermal_profile):
+        parser.error('Thermal options require --thermal-fixture')
+    prepare(args.output, args.model_dir, args.floor, args.ignition, args.seed, thermal=thermal)
 
 
 if __name__ == '__main__':

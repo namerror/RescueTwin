@@ -60,6 +60,21 @@ def start(context):
     ]
     if policy_python:
         policy_config = json.loads((world.parent / 'policy.json').read_text())
+        if policy_config.get('thermal_fixture', {}).get('enabled'):
+            actions.extend([
+                Node(
+                    package='ros_gz_bridge', executable='parameter_bridge', name='rescuetwin_thermal_bridge',
+                    arguments=['/rescuetwin/thermal@sensor_msgs/msg/Image[gz.msgs.Image',
+                               '--ros-args', '-r', '/rescuetwin/thermal:=/rescuetwin/thermal/native'],
+                    parameters=[{'override_frame_id': 'thermal_optical'}],
+                    output='screen', on_exit=[Shutdown()],
+                ),
+                Node(
+                    package='tf2_ros', executable='static_transform_publisher',
+                    name='rescuetwin_thermal_transform', output='screen',
+                    arguments=['--frame-id', 'camera_optical', '--child-frame-id', 'thermal_optical'],
+                ),
+            ])
         particle_args = []
         if policy_config.get('hazard_visuals'):
             publisher = Path(get_package_prefix('rescuetwin_sim')) / 'lib/rescuetwin_sim/hazard_particle_publisher'

@@ -23,6 +23,7 @@ from .core import Scene
 from .gazebo_hazards import ParticleLayout, ParticlePublisher
 from .hazards import HazardField
 from .policy_motion import Clearance, Motion, SPEED, TURN
+from .thermal import ThermalModel, frame_payload
 
 HAZARD_STEP_NS = 200_000_000
 
@@ -135,6 +136,13 @@ class Runtime:
         self.frames_pending = OrderedDict()
         self.frame = None
         self.frame_receipt = 0.
+        fixture = config.get('thermal_fixture', {})
+        self.thermal = ThermalModel(fixture, self.hazard_seed) if fixture.get('enabled') else None
+        self.thermal_pending = OrderedDict()
+        self.thermal_frame = None
+        self.thermal_receipt = 0.
+        self.thermal_epoch = None
+        self.thermal_generation = 0
         self.contact = None
         self.run_id, self.token = uuid.uuid4().hex, uuid.uuid4().hex + uuid.uuid4().hex
 
@@ -176,6 +184,57 @@ class Runtime:
                     self.frame = dict(frame, stamp_ns=capture, frame_id=str(capture))
                     self.frame_receipt = time.monotonic()
 
+    def thermal_status(self):
+        if self.thermal_frame is None:
+            return 'missing'
+        if (self.clock_ns is None or abs(self.clock_ns - self.thermal_frame['stamp_ns']) > 400_000_000
+                or time.monotonic() - self.thermal_receipt > .5):
+            return 'stale'
+        return 'ready'
+
+    def thermal_camera(self, key, message):
+        capture = stamp(message.header)
+        with self.lock:
+            if self.thermal is None or self.clock_ns is None:
+                return None
+            if abs(capture - self.clock_ns) > 400_000_000:
+                return None
+            if self.thermal_frame and capture <= self.thermal_frame['stamp_ns']:
+                return None
+            pose = self.pose
+            if self.thermal.transmission < 1:
+                record = self.thermal_pending.setdefault(capture, {})
+                record[key] = message
+                while len(self.thermal_pending) > 6:
+                    self.thermal_pending.popitem(last=False)
+                if len(record) != 2:
+                    return None
+                self.thermal_pending.pop(capture)
+                if pose is None or self.pose_ns is None or abs(capture - self.pose_ns) > 60_000_000:
+                    return None
+                image, depth = record['image'], record['depth']
+            else:
+                image, depth = message, None
+            if self.thermal_epoch is None:
+                self.thermal_epoch = capture
+            if self.thermal.in_shutter_gap((capture - self.thermal_epoch) / 1e9):
+                return None
+            generation = self.thermal_generation
+        try:
+            counts = self.thermal.render(image, depth, pose, capture)
+            frame = frame_payload(counts, capture, f'{generation}:{capture}',
+                                  'gazebo_thermal_provisional', self.thermal.calibration)
+        except (ValueError, BufferError, TypeError):
+            return None
+        with self.lock:
+            if generation != self.thermal_generation:
+                return None
+            if self.thermal_frame and capture <= self.thermal_frame['stamp_ns']:
+                return None
+            self.thermal_frame = frame
+            self.thermal_receipt = time.monotonic()
+        return counts
+
     def reset_hazards(self):
         scene = self.clearance.scene
         self.hazards = HazardField(scene, self.hazard_ignitions, self.hazard_seed)
@@ -193,6 +252,10 @@ class Runtime:
             self.pose_ns = self.twist_ns = None
             self.frame = None
             self.frames_pending.clear()
+            self.thermal_frame = None
+            self.thermal_pending.clear()
+            self.thermal_epoch = None
+            self.thermal_generation += 1
         if current != self.clock_ns:
             self.clock_ns, self.clock_at = current, time.monotonic()
 
@@ -252,7 +315,7 @@ class Runtime:
             with self.lock:
                 pose = self.latest_pose()
                 status = self.frame_status()
-                return dict(schema='rescuetwin.policy.observation/1', run_id=self.run_id,
+                result = dict(schema='rescuetwin.policy.observation/1', run_id=self.run_id,
                             observation_seq=self.seq, stamp_ns=self.clock_ns, frame='map',
                             pose=dict(zip(('x', 'y', 'yaw'), pose)) if pose else None,
                             twist=dict(zip(('linear_mps', 'angular_radps'), self.twist)) if pose else None,
@@ -260,6 +323,11 @@ class Runtime:
                             hazard=self.samples if pose else None,
                             rgbd=dict(status=status, frame_id=self.frame['frame_id'] if self.frame else None,
                                       stamp_ns=self.frame['stamp_ns'] if self.frame else None))
+                if self.thermal is not None:
+                    frame = self.thermal_frame or {}
+                    result['thermal'] = dict(status=self.thermal_status(), frame_id=frame.get('frame_id'),
+                                             stamp_ns=frame.get('stamp_ns'))
+                return result
 
         @app.get(prefix + '/frames/latest')
         def latest_frame(run_id: str, authorization: str | None = Header(None)):
@@ -267,6 +335,13 @@ class Runtime:
             with self.lock:
                 status = self.frame_status()
                 return dict(status=status, frame=self.frame if status == 'ready' else None)
+
+        @app.get(prefix + '/thermal/latest')
+        def latest_thermal(run_id: str, authorization: str | None = Header(None)):
+            authenticate(run_id, authorization)
+            with self.lock:
+                status = self.thermal_status()
+                return dict(status=status, frame=self.thermal_frame if status == 'ready' else None)
 
         @app.post(prefix + '/lease')
         def lease(run_id: str, request: LeaseRequest, authorization: str | None = Header(None)):
@@ -367,6 +442,21 @@ def serve(path, port, particle_publisher=None):
                                 ('info', 'camera_info', CameraInfo)]:
         node.create_subscription(message, '/rescuetwin/rgbd/' + topic,
                                  lambda msg, key=key: runtime.camera(key, msg), qos_profile_sensor_data)
+    if runtime.thermal:
+        from .thermal_ros import thermal_publisher
+
+        publish_thermal = thermal_publisher(node, runtime.thermal.calibration)
+
+        def thermal_message(message, key):
+            counts = runtime.thermal_camera(key, message)
+            if counts is not None:
+                publish_thermal(counts, message.header.stamp)
+
+        node.create_subscription(Image, '/rescuetwin/thermal/native',
+                                 lambda msg: thermal_message(msg, 'image'), qos_profile_sensor_data)
+        if runtime.thermal.transmission < 1:
+            node.create_subscription(Image, '/rescuetwin/rgbd/depth_image',
+                                     lambda msg: thermal_message(msg, 'depth'), qos_profile_sensor_data)
     node.create_timer(.05, tick, clock=TimerClock(clock_type=ClockType.STEADY_TIME))
     descriptor = path.with_name('policy-client.json')
     server = uvicorn.Server(uvicorn.Config(runtime.app(), host='127.0.0.1', port=port,
