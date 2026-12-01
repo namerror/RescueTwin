@@ -1,0 +1,12 @@
+Note: this is an option, unimportant exploration track for now, but could mean a lot for future development. 
+
+# Unreal Engine Integration
+UE gives us high quality rendering and potentially better visual effects for things like lighting, flame and smoke. Gazebo is a physics engine and can run the robot and collision detection, but its rendering is limited. Unreal Engine is a game engine with a high quality renderer, and it can be used to render what the robot sees in Gazebo.
+
+I’d explore Unreal Engine as an optional camera renderer for RescueTwin. Gazebo would run the robot and collision physics, RescueTwin would advance the seeded fire and smoke model, and Unreal would render what the robot sees. That gives us a way to test better lighting, flame animation, and volumetric smoke through the same policy API.
+
+There’s precedent for that split. Unreal Robotics Lab combines Unreal rendering with MuJoCo physics. Project AirSim has a simulation core that can run on its own or use Unreal for 3D environments and rendered sensors. CARLA is a reference for exposing RGB and depth to autonomy software. I’d borrow the architecture from these projects and keep RescueTwin’s indoor scenario and sensor contracts. Unreal Robotics Lab paper · Project AirSim architecture · CARLA sensor reference
+
+The first experiment could be offline. Recreate the public two-room floor in Unreal and replay the same timestamped camera poses and hazard snapshots from a Gazebo run. Compare the two renderers at the smoky doorway. Can you see the smoke layer from clear air? Do distant targets lose contrast first? Does the wall correctly occlude the smoke? Using recorded inputs lets you answer those questions before tackling live clock synchronization or streaming frames between engines.
+
+For performance, I’d start with baked flame animation and a small smoke volume driven by our existing hazard field. Epic’s Niagara docs explicitly call out the GPU and memory cost of live 3D fluids and describe baking effects into animated textures. If the replay shows a meaningful improvement in robot-camera imagery, try live RGB-D on that one floor and measure delivered frame rate, frame age, and Gazebo’s real-time factor. Smoke-dependent depth dropout would still need its own sensor model and test. Epic’s Niagara Fluids reference
