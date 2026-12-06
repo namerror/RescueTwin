@@ -44,6 +44,8 @@ sudo apt install ros-jazzy-ros-gz ros-jazzy-rviz2 python3-colcon-common-extensio
 
 The first launch builds the ROS package, sets up its Python environment, and downloads TurtleBot3 assets if needed. The public floor is included. For a private scan, follow the [private data setup](../docs/DATA.md) once. The picker lists compatible, validated local OBJ bundles and previously prepared Gazebo floors. Materials and scan registration follow the [Gazebo bundle requirements](ADVANCED.md#use-a-private-floor).
 
+Human runs use the prototype’s textured Rocketbox adult. Install Blender for the first human run, or set `BLENDER_BIN` to an existing installation. The launcher retrieves the pinned `Survivor.glb` if needed and caches the baked standing mesh in local Gazebo run data. Subsequent runs reuse the cache. [Asset attribution](../frontend/public/models/ATTRIBUTION.md#survivorglb-active-survivor-model)
+
 See the [Gazebo command-line reference](ADVANCED.md) for headless setup, custom paths, and scripted runs.
 
 ## Use your own policy

@@ -94,15 +94,15 @@ def test_human_placement_restores_moves_and_removes(tmp_path, monkeypatch):
     placements = []
     monkeypatch.setattr(launcher, 'run', lambda _, floor, ignitions, human: placements.append(human))
 
-    for invalid in ([12, 9.5], [True, 9], [20, 9], [12, 9], [7, 6], [3, 1]):
+    for invalid in ([12, 9.5], [True, 9], [20, 9], [10, 9], [7, 6], [3, 1]):
         with pytest.raises(ValueError):
             launcher.start({**request, 'human_cell': invalid})
-    for cell in ([13, 9], [14, 9], None):
+    for cell in ([13, 9], [12, 9], None):
         launcher.start({**request, 'human_cell': cell})
         launcher.session.worker.join(1)
         restored = gazebo_setup.Launcher(launcher.ros_data, launcher.bundle_root)
         assert restored.catalog()['floors'][0]['human_cell'] == cell
-    assert placements == [[13, 9], [14, 9], None]
+    assert placements == [[13, 9], [12, 9], None]
 
     legacy = {'public': dict(revision=floor['revision'], ignitions=[[13, 6]])}
     launcher.settings_path.write_text(json.dumps(legacy))

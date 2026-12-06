@@ -2,7 +2,6 @@
 """Create a Gazebo policy run from the public test floor or a prepared local floor."""
 from argparse import ArgumentParser
 from copy import deepcopy
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -12,14 +11,13 @@ import xml.etree.ElementTree as ET
 
 from prepare_world import build_world, element, validate_floor, write_mesh_with_normals
 from hazard_particles import add_emitters, write_assets
+from human_mesh import HUMAN_HALF_EXTENTS_M, prepare_human_mesh
 
 
 PUBLIC_SPAWN = (1.55, 1.5, 0.)
 DEMO_IGNITION = (13, 6)
 HUMAN_SEARCH_CELL = (13, 9)
-HUMAN_MESH_SHA256 = 'b7001eaeea8254bd44773bcd247e78696d94169388fbb2a1800fc69434e777d9'
-HUMAN_MESH_URI = 'human/CesiumMan.glb'
-HUMAN_HALF_EXTENTS_M = (.66, .18)
+HUMAN_MESH_URI = 'human/survivor-static.glb'
 HUMAN_TEMPERATURE_K = 305.15
 THERMAL_TARGETS = ('person', 'panel', 'empty', 'occluded', 'saturated', 'bars')
 
@@ -207,12 +205,10 @@ def add_human(world, grid, cell, *, public_floor_view):
     element(model, 'pose', (*center, 0, 0, 0, 0))
     link = element(model, 'link', name='body')
     visual = element(link, 'visual', name='human_mesh')
-    # Gazebo loads this GLB Y-up. Rotate to Z-up and center its depth on the grid cell.
-    scale = 1.72 / 1.50655
-    element(visual, 'pose', (0, .02499 * scale, 0, math.pi / 2, 0, 0))
+    # The baked GLB is grounded and centered in metres. Rotate from Y-up to Z-up.
+    element(visual, 'pose', (0, 0, 0, math.pi / 2, 0, 0))
     mesh = element(element(visual, 'geometry'), 'mesh')
     element(mesh, 'uri', HUMAN_MESH_URI)
-    element(mesh, 'scale', (scale, scale, scale))
     plugin = element(visual, 'plugin', filename='gz-sim-thermal-system',
                      name='gz::sim::systems::Thermal')
     element(plugin, 'temperature', (HUMAN_TEMPERATURE_K,))
@@ -234,7 +230,7 @@ def prepare(output, models, floor, ignitions, seed, *, thermal=None, thermal_dis
     if thermal and human_cell is not None:
         raise ValueError('The thermal bench uses only its controlled targets')
     if (human_cell is None) != (human_mesh is None):
-        raise ValueError('Provide both the human cell and the CesiumMan.glb mesh')
+        raise ValueError('Provide both the human cell and the prototype’s Survivor.glb mesh')
     if floor is None:
         scene, tree = synthetic()
         spawn = PUBLIC_SPAWN
@@ -281,9 +277,8 @@ def prepare(output, models, floor, ignitions, seed, *, thermal=None, thermal_dis
         if human_cell is not None:
             target = staged / HUMAN_MESH_URI
             target.parent.mkdir()
-            shutil.copyfile(human_mesh, target)
-            if hashlib.sha256(target.read_bytes()).hexdigest() != HUMAN_MESH_SHA256:
-                raise ValueError('The human mesh must be the repository’s CesiumMan.glb')
+            cached = prepare_human_mesh(human_mesh, output.parent / '.human-cache')
+            shutil.copyfile(cached, target)
         if floor is not None:
             source_scan = (floor / 'scan').resolve()
             (staged / 'scan').symlink_to(source_scan, target_is_directory=True)
@@ -311,7 +306,7 @@ def main():
     parser.add_argument('--ignition', nargs=2, type=int, action='append', default=[])
     parser.add_argument('--human-cell', nargs=2, type=int, metavar=('COL', 'ROW'),
                         help='Place a stationary person on this floor cell.')
-    parser.add_argument('--human-mesh', type=Path, help='Path to the repository’s CesiumMan.glb.')
+    parser.add_argument('--human-mesh', type=Path, help='Path to the prototype’s pinned Survivor.glb.')
     parser.add_argument('--seed', type=int, default=7)
     parser.add_argument('--thermal-fixture', choices=THERMAL_TARGETS)
     parser.add_argument('--thermal-view', choices=('near', 'far'), default='near')

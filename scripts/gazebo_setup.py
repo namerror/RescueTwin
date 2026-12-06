@@ -18,6 +18,7 @@ import sys
 import tempfile
 from threading import Event, Lock, Thread
 import time
+import traceback
 from urllib.request import Request, urlopen
 import uuid
 import webbrowser
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ROS_PACKAGE = ROOT / 'ros2_sim/src/rescuetwin_sim'
 ROS_SETUP = Path('/opt/ros/jazzy/setup.bash')
 sys.path.insert(0, str(ROS_PACKAGE / 'scripts'))
+from human_mesh import HumanMeshError
 from prepare_policy_run import (
     DEMO_IGNITION, HUMAN_SEARCH_CELL, PUBLIC_SPAWN, prepare, public_floor,
     validate_human_cell, validate_ignitions,
@@ -353,7 +355,13 @@ class Launcher:
                     return
                 self.set_status(session, 'starting', 'Preparing the selected floor…')
                 private = self.prepare_floor(floor)
-                human_mesh = ROOT / 'frontend/public/models/CesiumMan.glb' if human_cell is not None else None
+                human_mesh = None
+                if human_cell is not None:
+                    self.set_status(session, 'starting', 'Preparing the prototype human mesh…')
+                    self.run_command(session, [sys.executable, '-c',
+                                               'from scripts.bringup import prepare_human; prepare_human()'],
+                                     output, env, 'The prototype’s Survivor.glb could not be prepared.')
+                    human_mesh = ROOT / 'frontend/public/models/Survivor.glb'
                 prepare(session.run_dir, models, private, ignitions, 7,
                         human_cell=human_cell, human_mesh=human_mesh)
                 if session.cancel.is_set():
@@ -386,10 +394,13 @@ class Launcher:
             pass
         except SetupError as error:
             phase, message = 'error', str(error)
+        except HumanMeshError as error:
+            phase, message = 'error', str(error)
+            with log.open('a') as output:
+                traceback.print_exc(file=output)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
             phase, message = 'error', 'Setup failed. Check the selected floor, its assets, and the local log.'
             with log.open('a') as output:
-                import traceback
                 traceback.print_exc(file=output)
         finally:
             with self.lock:
