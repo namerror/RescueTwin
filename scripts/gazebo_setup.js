@@ -14,12 +14,15 @@ if (typeof document !== 'undefined') {
   const stop = byId('stop');
   const clear = byId('clear');
   const demo = byId('demo');
+  const humanPreset = byId('human-preset');
+  const placementTool = byId('placement-tool');
   let floors = [];
   let floor;
   let cursor;
   let busy = false;
   let pending = false;
   let ignitions = new Map();
+  let humanCell = null;
 
   async function request(path, body) {
     const response = await fetch(path, body === undefined ? undefined : {
@@ -54,6 +57,7 @@ if (typeof document !== 'undefined') {
     }
     for (const exit of floor.exits) marker(exit, '#84dbaa');
     for (const ignition of ignitions.values()) marker(ignition, '#ff8d60');
+    if (humanCell) marker(humanCell, '#eac1fc');
     marker(floor.spawn, '#73cfe5');
     ctx.save();
     ctx.translate(floor.spawn[0] + .5, height - .5 - floor.spawn[1]);
@@ -81,6 +85,9 @@ if (typeof document !== 'undefined') {
     stop.disabled = pending;
     demo.hidden = !floor?.preset;
     demo.disabled = locked;
+    humanPreset.hidden = !floor?.human_preset;
+    humanPreset.disabled = locked;
+    placementTool.disabled = locked || !floor;
     clear.disabled = locked || !floor;
     map.setAttribute('aria-disabled', String(locked));
   }
@@ -98,6 +105,7 @@ if (typeof document !== 'undefined') {
     floor.exitKeys = new Set(floor.exits.map(String));
     cursor = [...floor.spawn];
     ignitions = new Map(floor.ignitions.map((cell) => [String(cell), cell]));
+    humanCell = floor.human_cell;
     const {width, height} = floor.grid;
     const scale = Math.min(48, 2200 / Math.max(width, height));
     map.width = Math.max(1, Math.round(width * scale));
@@ -117,7 +125,15 @@ if (typeof document !== 'undefined') {
     if (key === String(floor.spawn)) placement('Choose a cell away from the robot spawn.', true);
     else if (floor.exitKeys.has(key)) placement('Keep the exit clear.', true);
     else if (floor.blockedKeys.has(key)) placement('Choose an open floor cell.', true);
-    else if (ignitions.delete(key)) placement('Ignition removed.');
+    else if (placementTool.value === 'human') {
+      if (key === String(humanCell)) {
+        humanCell = null;
+        placement('Human removed.');
+      } else {
+        placement(humanCell ? 'Human moved.' : 'Human placed.');
+        humanCell = cell;
+      }
+    } else if (ignitions.delete(key)) placement('Ignition removed.');
     else if (ignitions.size === 20) placement('Use up to 20 ignition locations.', true);
     else {
       ignitions.set(key, cell);
@@ -143,7 +159,10 @@ if (typeof document !== 'undefined') {
     controls();
     try {
       showStatus(await request(path, body));
-      if (path === '/api/launch') floor.ignitions = [...ignitions.values()];
+      if (path === '/api/launch') {
+        floor.ignitions = [...ignitions.values()];
+        floor.human_cell = humanCell;
+      }
     } catch (error) {
       placement(error.message, true);
     } finally {
@@ -168,8 +187,9 @@ if (typeof document !== 'undefined') {
     cursor = cursor.map((value, axis) => Math.max(0, Math.min(value + move[axis],
       (axis === 0 ? floor.grid.width : floor.grid.height) - 1)));
     const key = String(cursor);
-    const kind = key === String(floor.spawn) ? 'Robot spawn' : floor.exitKeys.has(key) ? 'Exit'
+    let kind = key === String(floor.spawn) ? 'Robot spawn' : floor.exitKeys.has(key) ? 'Exit'
       : floor.blockedKeys.has(key) ? 'Blocked cell' : ignitions.has(key) ? 'Ignition' : 'Open floor cell';
+    if (key === String(humanCell)) kind = ignitions.has(key) ? 'Human and ignition' : 'Human';
     placement(`${kind} · column ${cursor[0]}, row ${cursor[1]}`);
     draw();
   });
@@ -179,12 +199,20 @@ if (typeof document !== 'undefined') {
   clear.addEventListener('click', () => { ignitions.clear(); placement(''); draw(); });
   demo.addEventListener('click', () => {
     ignitions = new Map(floor.preset.map((cell) => [String(cell), cell]));
+    placementTool.value = 'ignition';
     placement('');
+    draw();
+  });
+  humanPreset.addEventListener('click', () => {
+    humanCell = [...floor.human_preset];
+    ignitions.clear();
+    placementTool.value = 'human';
+    placement('Human placed in the second room. Ignitions cleared.');
     draw();
   });
   stop.addEventListener('click', () => void submit('/api/stop', {}));
   launch.addEventListener('click', () => void submit('/api/launch', {
-    floor: floor.id, revision: floor.revision, ignitions: [...ignitions.values()],
+    floor: floor.id, revision: floor.revision, ignitions: [...ignitions.values()], human_cell: humanCell,
   }));
   async function poll() {
     if (!pending) {

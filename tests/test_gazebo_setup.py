@@ -49,6 +49,8 @@ def test_discovery_resolves_bundle_and_prefers_reviewed_pose(tmp_path):
         'bundle': str(bundle), 'spawn_xy_yaw': [-.25, 7.25, 1.2]}))
     public, floor = launcher.catalog()['floors']
     assert public['preset'] == [gazebo_setup.DEMO_IGNITION]
+    assert public['human_preset'] == gazebo_setup.HUMAN_SEARCH_CELL
+    assert floor['human_preset'] is None
     assert floor['spawn'] == (5, 4) and floor['yaw'] == 1.2
     assert not {'scene', 'bundle', 'source', 'token'}.intersection(floor)
     assert launcher.prepare_floor(launcher.floors[floor['id']]) == reviewed
@@ -59,7 +61,7 @@ def test_setup_restores_last_placement_and_uses_fresh_runs(tmp_path, monkeypatch
     floor, = launcher.catalog()['floors']
     request = dict(floor=floor['id'], revision=floor['revision'], ignitions=[[13, 6]])
 
-    def run(session, floor, ignitions):
+    def run(session, floor, ignitions, human_cell):
         launcher.set_status(session, 'running', 'ready')
         session.cancel.wait(3)
         launcher.set_status(session, 'idle', 'stopped')
@@ -82,6 +84,30 @@ def test_setup_restores_last_placement_and_uses_fresh_runs(tmp_path, monkeypatch
     for invalid in ([[0, 0]], [[1, 1]], [[6, 6]], [[13, 6], [13, 6]], [[13.1, 6]]):
         with pytest.raises(ValueError):
             launcher.start({**request, 'ignitions': invalid})
+
+
+def test_human_placement_restores_moves_and_removes(tmp_path, monkeypatch):
+    launcher = gazebo_setup.Launcher(tmp_path / 'gazebo', tmp_path / 'prepared')
+    floor, = launcher.catalog()['floors']
+    assert floor['human_cell'] is None
+    request = dict(floor=floor['id'], revision=floor['revision'], ignitions=[])
+    placements = []
+    monkeypatch.setattr(launcher, 'run', lambda _, floor, ignitions, human: placements.append(human))
+
+    for invalid in ([12, 9.5], [True, 9], [20, 9], [12, 9], [7, 6], [3, 1]):
+        with pytest.raises(ValueError):
+            launcher.start({**request, 'human_cell': invalid})
+    for cell in ([13, 9], [14, 9], None):
+        launcher.start({**request, 'human_cell': cell})
+        launcher.session.worker.join(1)
+        restored = gazebo_setup.Launcher(launcher.ros_data, launcher.bundle_root)
+        assert restored.catalog()['floors'][0]['human_cell'] == cell
+    assert placements == [[13, 9], [14, 9], None]
+
+    legacy = {'public': dict(revision=floor['revision'], ignitions=[[13, 6]])}
+    launcher.settings_path.write_text(json.dumps(legacy))
+    restored = gazebo_setup.Launcher(launcher.ros_data, launcher.bundle_root).catalog()['floors'][0]
+    assert restored['human_cell'] is None and restored['ignitions'] == [[13, 6]]
 
 
 def test_preparation_failure_reports_error_and_allows_retry(tmp_path, monkeypatch):
@@ -114,7 +140,7 @@ def test_active_client_path_tracks_the_ready_run_and_is_cleared(tmp_path, monkey
         def poll(self):
             return 1 if exited.is_set() else None
 
-    def prepare(run_dir, *_):
+    def prepare(run_dir, *_, **__):
         run_dir.mkdir(parents=True)
         (run_dir / 'policy-client.json').write_text(json.dumps({'token': credential}))
 

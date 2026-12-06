@@ -8,6 +8,7 @@ import pytest
 
 
 MESH_URI = "world/model[@name='scan_floor']/link/visual/geometry/mesh/uri"
+HUMAN_ASSET = Path(__file__).resolve().parents[4] / 'frontend/public/models/CesiumMan.glb'
 
 
 @pytest.fixture
@@ -93,6 +94,46 @@ def test_private_run_reuses_mesh_with_complete_normals(tmp_path, prepare, privat
     assert ET.parse(run / 'world.sdf').findtext(MESH_URI) == 'scan/wall.obj'
     assert (run / 'scan/wall.obj').read_text() == original
     assert not (run / 'scan_render').exists()
+
+
+@pytest.mark.parametrize('use_private', [False, True])
+def test_stationary_human_uses_local_mesh_and_temperature(tmp_path, prepare, private_floor, use_private):
+    floor = private_floor if use_private else None
+    expected = (3.375, 2.375)
+    if floor:
+        scene_path = tmp_path / 'bundle/scene.json'
+        scene = json.loads(scene_path.read_text())
+        scene['grid']['origin'] = [-.5, -.5]
+        scene_path.write_text(json.dumps(scene))
+        (floor / 'scan/wall.obj').write_text('v 0 0 0\n')
+        expected = (2.875, 1.875)
+
+    run = tmp_path / 'person'
+    empty = tmp_path / 'empty'
+    prepare(run, None, floor, [], 7, human_cell=[13, 9], human_mesh=HUMAN_ASSET)
+    prepare(empty, None, floor, [], 7)
+    world = ET.parse(run / 'world.sdf')
+    empty_world = ET.parse(empty / 'world.sdf')
+    human = world.find("world/model[@name='search_human']")
+    assert human.findtext('static') == 'true'
+    assert tuple(map(float, human.findtext('pose').split())) == (*expected, 0, 0, 0, 0)
+    assert human.find('link/collision') is None
+    assert float(human.findtext('link/visual/plugin/temperature')) == 305.15
+    assert (run / human.findtext('link/visual/geometry/mesh/uri')).read_bytes() == HUMAN_ASSET.read_bytes()
+    assert empty_world.find("world/model[@name='search_human']") is None
+    camera = 'world/gui/plugin[@filename="MinimalScene"]/camera_pose'
+    assert (world.findtext(camera) == empty_world.findtext(camera)) is use_private
+    assert world.findtext('world/include/pose') == empty_world.findtext('world/include/pose')
+    assert (run / 'policy.json').read_bytes() == (empty / 'policy.json').read_bytes()
+
+
+def test_wrong_human_asset_does_not_publish_run(tmp_path, prepare):
+    mesh = tmp_path / 'other.glb'
+    mesh.write_bytes(b'wrong asset')
+    run = tmp_path / 'person'
+    with pytest.raises(ValueError, match='CesiumMan'):
+        prepare(run, None, None, [], 7, human_cell=[13, 9], human_mesh=mesh)
+    assert not run.exists()
 
 
 @pytest.mark.parametrize('ignitions', [[[0, 0]], [[6, 6]], [[1, 1]], [[13, 6], [13, 6]]])

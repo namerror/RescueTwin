@@ -59,6 +59,23 @@ Leave terminal 1 running. When Uvicorn reports that it is listening on
 to `policy-client.json`, which the server writes when it starts. Closing RViz
 leaves the simulation running. Ctrl+C in terminal 1 stops the full bring-up.
 
+## Prepare a human search run
+
+After activating the ROS workspace and setting `models` as shown above, prepare
+the clear-air public preset in a fresh run directory.
+
+```bash
+python3 ros2_sim/src/rescuetwin_sim/scripts/prepare_policy_run.py --model-dir "$models" \
+  --output data/ros2_sim/human-search --human-cell 13 9 \
+  --human-mesh frontend/public/models/CesiumMan.glb
+ros2 launch rescuetwin_sim bringup.launch.py run_dir:=data/ros2_sim/human-search
+```
+
+For a private floor, pass `--floor` to the generator and the matching
+`world:=private floor_dir:=...` to bring-up. Choose an open cell with room for
+the mesh. The cell uses map column and row coordinates. Omitting the two
+`--human-*` arguments prepares an empty floor with the same cameras.
+
 ## Try both control modes
 
 Open **terminal 2** at the repository root. The example speaks HTTP, so this shell

@@ -20,7 +20,7 @@ Visualization Manager:
     - Class: rviz_default_plugins/Camera
       Enabled: true
       Image Rendering: background
-      Name: Robot RGB
+      Name: Robot camera RGB
       Topic:
         Depth: 5
         History Policy: Keep Last
@@ -34,7 +34,7 @@ Visualization Manager:
         Value: true
     - Class: rviz_default_plugins/Image
       Enabled: true
-      Name: Robot depth
+      Name: Robot camera depth
       Min Value: 0.08
       Max Value: 8
       Normalize Range: false
@@ -47,7 +47,7 @@ Visualization Manager:
       Value: true
     - Class: rviz_default_plugins/Image
       Enabled: true
-      Name: Robot thermal
+      Name: Robot camera thermal
       Min Value: 27815
       Max Value: 31815
       Normalize Range: false

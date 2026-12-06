@@ -26,7 +26,10 @@ ROOT = Path(__file__).resolve().parent.parent
 ROS_PACKAGE = ROOT / 'ros2_sim/src/rescuetwin_sim'
 ROS_SETUP = Path('/opt/ros/jazzy/setup.bash')
 sys.path.insert(0, str(ROS_PACKAGE / 'scripts'))
-from prepare_policy_run import DEMO_IGNITION, PUBLIC_SPAWN, prepare, public_floor, validate_ignitions
+from prepare_policy_run import (
+    DEMO_IGNITION, HUMAN_SEARCH_CELL, PUBLIC_SPAWN, prepare, public_floor,
+    validate_human_cell, validate_ignitions,
+)
 from prepare_world import prepare as prepare_scan, validate_floor
 
 
@@ -54,17 +57,24 @@ class Floor:
     def public(self, saved):
         grid = self.scene['grid']
         ignitions = []
+        human_cell = None
         if isinstance(saved, dict) and saved.get('revision') == self.revision:
             ignitions = saved.get('ignitions', [])
             try:
                 validate_ignitions(self.scene, self.blocked, self.spawn_cell, ignitions)
             except ValueError:
                 ignitions = []
+            human_cell = saved.get('human_cell')
+            try:
+                validate_human_cell(self.scene, self.blocked, self.spawn_cell, human_cell)
+            except ValueError:
+                human_cell = None
         return dict(id=self.id, name=self.name, revision=self.revision, public=self.bundle is None,
                     grid={key: grid[key] for key in ('width', 'height', 'resolution', 'origin')},
                     blocked=sorted(self.blocked), spawn=self.spawn_cell, yaw=self.spawn[2],
                     exits=[exit['cell'] for exit in self.scene['exits']], ignitions=ignitions,
-                    preset=[DEMO_IGNITION] if self.bundle is None else None)
+                    human_cell=human_cell, preset=[DEMO_IGNITION] if self.bundle is None else None,
+                    human_preset=HUMAN_SEARCH_CELL if self.bundle is None else None)
 
 
 def private_floor(bundle, reviewed=None, spawn=None):
@@ -224,17 +234,20 @@ class Launcher:
             if floor is None:
                 raise SetupError('Choose a floor before launching.')
             if payload.get('revision') != floor.revision:
-                raise SetupError('This floor changed. Reload the setup screen and place the ignition again.')
+                raise SetupError('This floor changed. Reload the setup screen and choose placements again.')
             ignitions = payload.get('ignitions')
+            human_cell = payload.get('human_cell')
             validate_ignitions(floor.scene, floor.blocked, floor.spawn_cell, ignitions)
+            validate_human_cell(floor.scene, floor.blocked, floor.spawn_cell, human_cell)
             saved = self.settings | {'_selected': floor.id,
-                                     floor.id: dict(revision=floor.revision, ignitions=ignitions)}
+                                     floor.id: dict(revision=floor.revision, ignitions=ignitions,
+                                                    human_cell=human_cell)}
             with tempfile.NamedTemporaryFile(mode='w', dir=self.state_dir, delete=False) as pending:
                 json.dump(saved, pending)
             Path(pending.name).replace(self.settings_path)
             self.settings = saved
             session = Session(self.state_dir / 'runs' / uuid.uuid4().hex)
-            session.worker = Thread(target=self.run, args=(session, floor, ignitions), daemon=True)
+            session.worker = Thread(target=self.run, args=(session, floor, ignitions, human_cell), daemon=True)
             self.session = session
             session.worker.start()
 
@@ -314,12 +327,12 @@ class Launcher:
         if floor.reviewed:
             source = json.loads((floor.reviewed / 'source.json').read_text())
             if Path(source['bundle']).resolve() != floor.bundle:
-                raise SetupError('This floor changed. Reload the setup screen and place the ignition again.')
+                raise SetupError('This floor changed. Reload the setup screen and choose placements again.')
             current = private_floor(floor.bundle, floor.reviewed, source['spawn_xy_yaw'])
         else:
             current = private_floor(floor.bundle)
         if current.revision != floor.revision:
-            raise SetupError('This floor changed. Reload the setup screen and place the ignition again.')
+            raise SetupError('This floor changed. Reload the setup screen and choose placements again.')
         if floor.reviewed:
             return floor.reviewed
         output = self.state_dir / 'floors' / floor.revision
@@ -327,7 +340,7 @@ class Launcher:
             prepare_scan(floor.bundle, output, floor.spawn)
         return output
 
-    def run(self, session, floor, ignitions):
+    def run(self, session, floor, ignitions, human_cell):
         log_dir = self.state_dir / 'logs'
         log_dir.mkdir(exist_ok=True)
         log = log_dir / (session.run_dir.name + '.log')
@@ -340,7 +353,9 @@ class Launcher:
                     return
                 self.set_status(session, 'starting', 'Preparing the selected floor…')
                 private = self.prepare_floor(floor)
-                prepare(session.run_dir, models, private, ignitions, 7)
+                human_mesh = ROOT / 'frontend/public/models/CesiumMan.glb' if human_cell is not None else None
+                prepare(session.run_dir, models, private, ignitions, 7,
+                        human_cell=human_cell, human_mesh=human_mesh)
                 if session.cancel.is_set():
                     return
                 self.set_status(session, 'starting', 'Starting Gazebo and the robot cameras…')
