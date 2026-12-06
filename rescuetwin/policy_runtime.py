@@ -136,8 +136,8 @@ class Runtime:
         self.frames_pending = OrderedDict()
         self.frame = None
         self.frame_receipt = 0.
-        fixture = config.get('thermal_fixture', {})
-        self.thermal = ThermalModel(fixture, self.hazard_seed) if fixture.get('enabled') else None
+        thermal = config.get('thermal_camera', config.get('thermal_fixture', {}))
+        self.thermal = ThermalModel(thermal, self.hazard_seed) if thermal.get('enabled') else None
         self.thermal_pending = OrderedDict()
         self.thermal_frame = None
         self.thermal_receipt = 0.

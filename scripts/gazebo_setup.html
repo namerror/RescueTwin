@@ -27,6 +27,8 @@
     #placement, #status { min-height: 1.2em; overflow-wrap: anywhere; }
     .error { color: #ffae99; }
     #client { overflow-wrap: anywhere; color: #d2dfdc; }
+    .tools label { margin: 0; }
+    .placement-tool { width: auto; }
     [hidden] { display: none; }
   </style>
   <script src="/setup.js" type="module"></script>
@@ -38,11 +40,17 @@
     <select id="floor" disabled></select>
     <p id="private-help" class="hint" hidden>Compatible private scans appear here after the one-time scene setup in <code>docs/DATA.md</code>.</p>
     <div class="tools">
+      <label for="placement-tool">Place</label>
+      <select id="placement-tool" class="placement-tool" disabled>
+        <option value="human">Human</option>
+        <option value="ignition">Ignition</option>
+      </select>
+      <button id="human-preset" type="button" hidden>Human search</button>
       <button id="demo" type="button" hidden>Fire demo</button>
       <button id="clear" type="button" disabled>Clear air</button>
       <span id="count">0 ignitions</span>
     </div>
-    <p class="hint" id="map-help">Click a floor cell to add or remove an ignition. With the map focused, use the arrow keys and Space.</p>
+    <p class="hint" id="map-help">Select a floor cell to place or remove the selected item. With the map focused, use the arrow keys and Space.</p>
     <div class="map">
       <canvas id="map" tabindex="0" aria-label="Floor map" aria-describedby="map-help placement"></canvas>
     </div>
@@ -50,6 +58,7 @@
       <span><i style="--swatch:#374751"></i>Blocked</span>
       <span><i style="--swatch:#73cfe5"></i>Robot spawn</span>
       <span><i style="--swatch:#84dbaa"></i>Exit</span>
+      <span><i style="--swatch:#eac1fc"></i>Human</span>
       <span><i style="--swatch:#ff8d60"></i>Ignition</span>
     </div>
     <p id="placement" role="status"></p>

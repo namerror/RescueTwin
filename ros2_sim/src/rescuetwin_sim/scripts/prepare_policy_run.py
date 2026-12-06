@@ -5,15 +5,20 @@ from copy import deepcopy
 import json
 import math
 from pathlib import Path
+import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 
 from prepare_world import build_world, element, validate_floor, write_mesh_with_normals
 from hazard_particles import add_emitters, write_assets
+from human_mesh import HUMAN_HALF_EXTENTS_M, prepare_human_mesh
 
 
 PUBLIC_SPAWN = (1.55, 1.5, 0.)
 DEMO_IGNITION = (13, 6)
+HUMAN_SEARCH_CELL = (13, 9)
+HUMAN_MESH_URI = 'human/survivor-static.glb'
+HUMAN_TEMPERATURE_K = 305.15
 THERMAL_TARGETS = ('person', 'panel', 'empty', 'occluded', 'saturated', 'bars')
 
 
@@ -167,11 +172,65 @@ def validate_ignitions(scene, blocked, spawn_cell, ignitions):
         used.add(cell)
 
 
-def prepare(output, models, floor, ignitions, seed, *, thermal=None):
+def validate_human_cell(scene, blocked, spawn_cell, cell):
+    if cell is None:
+        return
+    if (not isinstance(cell, (tuple, list)) or len(cell) != 2
+            or any(type(value) is not int for value in cell)):
+        raise ValueError('Human placement needs integer column and row coordinates')
+
+    grid = scene['grid']
+    if not all(0 <= index < grid[axis] for index, axis in zip(cell, ('width', 'height'))):
+        raise ValueError('Choose a human placement on the floor map')
+    # Grid coordinates are relative to the origin and the mesh faces along -Y.
+    footprint = []
+    for index, radius in zip(cell, HUMAN_HALF_EXTENTS_M):
+        radius_cells = radius / grid['resolution']
+        footprint.append(range(math.floor(index + .5 - radius_cells),
+                               math.ceil(index + .5 + radius_cells)))
+    reserved = {spawn_cell} | {tuple(exit['cell']) for exit in scene['exits']}
+    for x in footprint[0]:
+        for y in footprint[1]:
+            if not (0 <= x < grid['width'] and 0 <= y < grid['height']) or (x, y) in blocked:
+                raise ValueError('Choose an open area where the human fits without overlapping walls')
+            if (x, y) in reserved:
+                raise ValueError('Keep the robot spawn and exits clear of the human')
+
+
+def add_human(world, grid, cell, *, public_floor_view):
+    center = tuple(origin + (index + .5) * grid['resolution']
+                   for origin, index in zip(grid['origin'], cell))
+    model = element(world, 'model', name='search_human')
+    element(model, 'static', 'true')
+    element(model, 'pose', (*center, 0, 0, 0, 0))
+    link = element(model, 'link', name='body')
+    visual = element(link, 'visual', name='human_mesh')
+    # The baked GLB is grounded and centered in metres. Rotate from Y-up to Z-up.
+    element(visual, 'pose', (0, 0, 0, math.pi / 2, 0, 0))
+    mesh = element(element(visual, 'geometry'), 'mesh')
+    element(mesh, 'uri', HUMAN_MESH_URI)
+    plugin = element(visual, 'plugin', filename='gz-sim-thermal-system',
+                     name='gz::sim::systems::Thermal')
+    element(plugin, 'temperature', (HUMAN_TEMPERATURE_K,))
+    if public_floor_view:
+        # Look from within the same room. The robot cameras retain their own mounts.
+        x, y = center
+        direction = 1 if y >= 1.5 else -1
+        camera_pose = (x, y - direction * 1.2, 1.35, 0,
+                       math.atan2(.49, 1.2), direction * math.pi / 2)
+        world.find('gui/plugin[@filename="MinimalScene"]/camera_pose').text = ' '.join(map(str, camera_pose))
+
+
+def prepare(output, models, floor, ignitions, seed, *, thermal=None, thermal_disabled=False,
+            human_cell=None, human_mesh=None):
     if output.exists():
         raise ValueError('choose a fresh output directory')
     if thermal and (floor is not None or ignitions):
         raise ValueError('The thermal bench uses the public floor and geometric RGB-D without fire particles')
+    if thermal and human_cell is not None:
+        raise ValueError('The thermal bench uses only its controlled targets')
+    if (human_cell is None) != (human_mesh is None):
+        raise ValueError('Provide both the human cell and the prototype’s Survivor.glb mesh')
     if floor is None:
         scene, tree = synthetic()
         spawn = PUBLIC_SPAWN
@@ -192,6 +251,9 @@ def prepare(output, models, floor, ignitions, seed, *, thermal=None):
     grid = scene['grid']
     _, blocked, spawn_cell = validate_floor(scene, spawn)
     validate_ignitions(scene, blocked, spawn_cell, ignitions)
+    validate_human_cell(scene, blocked, spawn_cell, human_cell)
+    if human_cell is not None:
+        add_human(world, grid, human_cell, public_floor_view=floor is None)
     config = dict(
         map=dict(width=grid['width'], height=grid['height'], resolution=grid['resolution'],
                  origin=grid['origin'], blocked=sorted(blocked), frame='map'),
@@ -199,6 +261,8 @@ def prepare(output, models, floor, ignitions, seed, *, thermal=None):
     if thermal:
         add_thermal_fixture(world, thermal['target'], thermal['warm_background'])
         config['thermal_fixture'] = thermal
+    else:
+        config['thermal_camera'] = dict(enabled=not thermal_disabled, transmission_per_m=1.)
     if ignitions:
         add_emitters(world, grid, ignitions)
         height = scene['mesh'].get('wall_height')
@@ -208,10 +272,13 @@ def prepare(output, models, floor, ignitions, seed, *, thermal=None):
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
         staged = Path(temporary) / 'run'
         robot_dir = staged / 'models/turtlebot3_burger'
-        if thermal and thermal['enabled']:
-            instrument_robot(models, robot_dir, thermal=True)
-        else:
-            instrument_robot(models, robot_dir)
+        thermal_enabled = thermal['enabled'] if thermal else not thermal_disabled
+        instrument_robot(models, robot_dir, thermal=thermal_enabled)
+        if human_cell is not None:
+            target = staged / HUMAN_MESH_URI
+            target.parent.mkdir()
+            cached = prepare_human_mesh(human_mesh, output.parent / '.human-cache')
+            shutil.copyfile(cached, target)
         if floor is not None:
             source_scan = (floor / 'scan').resolve()
             (staged / 'scan').symlink_to(source_scan, target_is_directory=True)
@@ -237,11 +304,14 @@ def main():
     parser.add_argument('--model-dir', required=True, type=Path)
     parser.add_argument('--floor', type=Path, help='Prepared local floor. Omit for the synthetic fixture.')
     parser.add_argument('--ignition', nargs=2, type=int, action='append', default=[])
+    parser.add_argument('--human-cell', nargs=2, type=int, metavar=('COL', 'ROW'),
+                        help='Place a stationary person on this floor cell.')
+    parser.add_argument('--human-mesh', type=Path, help='Path to the prototype’s pinned Survivor.glb.')
     parser.add_argument('--seed', type=int, default=7)
     parser.add_argument('--thermal-fixture', choices=THERMAL_TARGETS)
     parser.add_argument('--thermal-view', choices=('near', 'far'), default='near')
     parser.add_argument('--thermal-warm-background', action='store_true')
-    parser.add_argument('--thermal-disabled', action='store_true', help='Prepare the same fixture without thermal rendering.')
+    parser.add_argument('--thermal-disabled', action='store_true', help='Prepare the run without thermal rendering.')
     parser.add_argument('--lwir-transmission-per-m', type=float, default=1.)
     parser.add_argument('--thermal-profile', type=Path, help='JSON calibration output from the thermal bench.')
     args = parser.parse_args()
@@ -253,10 +323,15 @@ def main():
         thermal = dict(target=args.thermal_fixture, view=args.thermal_view,
                        warm_background=args.thermal_warm_background, enabled=not args.thermal_disabled,
                        transmission_per_m=args.lwir_transmission_per_m, profile=profile)
-    elif (args.thermal_view != 'near' or args.thermal_warm_background or args.thermal_disabled
+    elif (args.thermal_view != 'near' or args.thermal_warm_background
           or args.lwir_transmission_per_m != 1. or args.thermal_profile):
         parser.error('Thermal options require --thermal-fixture')
-    prepare(args.output, args.model_dir, args.floor, args.ignition, args.seed, thermal=thermal)
+    try:
+        prepare(args.output, args.model_dir, args.floor, args.ignition, args.seed,
+                thermal=thermal, thermal_disabled=args.thermal_disabled,
+                human_cell=args.human_cell, human_mesh=args.human_mesh)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
 
 
 if __name__ == '__main__':

@@ -13,4 +13,5 @@ install(TARGETS hazard_particle_publisher DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/prepare_world.py scripts/prepare_policy_run.py scripts/hazard_particles.py
   DESTINATION lib/${PROJECT_NAME})
+install(FILES scripts/human_mesh.py DESTINATION lib/${PROJECT_NAME})
 ament_package()

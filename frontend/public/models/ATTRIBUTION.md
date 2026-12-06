@@ -50,6 +50,7 @@ verifies the six GLBs without network or Blender. The binaries stay ignored.
   embedded textures, and bakes a relaxed standing pose. RescueTwin normalizes height
   to 1.72 m and grounds/centers it at runtime. No animation is played.
 - This is a simulated civilian; visual realism alone does not establish detector performance.
+- Gazebo bakes the same standing pose into an ignored static mesh and uses it as its human search target.
 - `./setup.sh` fetches and verifies this ignored binary. For offline setup, copy the
   exact pinned GLB to `frontend/public/models/Survivor.glb` before launching.
 - Original asset license: MIT, Copyright (c) 2020 Microsoft.

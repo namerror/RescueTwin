@@ -60,7 +60,8 @@ def start(context):
     ]
     if policy_python:
         policy_config = json.loads((world.parent / 'policy.json').read_text())
-        if policy_config.get('thermal_fixture', {}).get('enabled'):
+        thermal = policy_config.get('thermal_camera', policy_config.get('thermal_fixture', {}))
+        if thermal.get('enabled'):
             actions.extend([
                 Node(
                     package='ros_gz_bridge', executable='parameter_bridge', name='rescuetwin_thermal_bridge',

@@ -50,13 +50,36 @@ ros2 launch rescuetwin_sim bringup.launch.py
 
 Bring-up prepares the public two-room floor with the TurtleBot3 Burger on first
 launch and reuses it afterward. Gazebo shows the simulation world. RViz shows
-the robot’s first-person RGB and grayscale depth on the left, with the robot’s
-axes and a reference grid in the center.
+the robot’s RGB, depth, and thermal images, with the robot’s axes and a
+reference grid in the center. Choose a fresh `run_dir` to add thermal to a world
+prepared before the camera became a default.
 
 Leave terminal 1 running. When Uvicorn reports that it is listening on
 `127.0.0.1:8091`, the policy example can connect. The launcher prints the path
 to `policy-client.json`, which the server writes when it starts. Closing RViz
 leaves the simulation running. Ctrl+C in terminal 1 stops the full bring-up.
+
+## Prepare a human search run
+
+After activating the ROS workspace and setting `models` as shown above, prepare
+the clear-air public preset in a fresh run directory. The first conversion needs
+Blender on `PATH` or an executable set in `BLENDER_BIN`. The bake cache lives in
+`.human-cache` next to the generated run directory.
+
+```bash
+python3 -c 'from scripts.bringup import prepare_human; prepare_human()'
+python3 ros2_sim/src/rescuetwin_sim/scripts/prepare_policy_run.py --model-dir "$models" \
+  --output data/ros2_sim/human-search --human-cell 13 9 \
+  --human-mesh frontend/public/models/Survivor.glb
+ros2 launch rescuetwin_sim bringup.launch.py run_dir:=data/ros2_sim/human-search
+```
+
+For a private floor, pass `--floor` to the generator and the matching
+`world:=private floor_dir:=...` to bring-up. Choose an open cell with room for
+the mesh. The cell uses map column and row coordinates. Omitting the two
+`--human-*` arguments prepares an empty floor with the same cameras. To upgrade
+a prepared run that used the placeholder mesh, generate a fresh run with these
+commands.
 
 ## Try both control modes
 
