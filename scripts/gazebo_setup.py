@@ -205,7 +205,7 @@ class Launcher:
                 return
             descriptor = session.run_dir / 'policy-client.json'
             self.client_path.symlink_to(descriptor.relative_to(self.state_dir))
-            session.phase, session.message = 'running', 'Gazebo and the robot camera are ready.'
+            session.phase, session.message = 'running', 'Gazebo, RGB-D, and thermal are ready.'
             example = shlex.quote(str(ROOT / 'ros2_sim/examples/policy_client.py'))
             print(f'Policy client file: {self.client_path}\n'
                   f'Try in a second terminal: python3 {example} velocity 0.10 0 2', flush=True)
@@ -343,7 +343,7 @@ class Launcher:
                 prepare(session.run_dir, models, private, ignitions, 7)
                 if session.cancel.is_set():
                     return
-                self.set_status(session, 'starting', 'Starting Gazebo and the robot camera…')
+                self.set_status(session, 'starting', 'Starting Gazebo and the robot cameras…')
                 port = free_port()
                 command = ['ros2', 'launch', 'rescuetwin_sim', 'bringup.launch.py',
                            f'run_dir:={session.run_dir}', f'model_dir:={models}',
@@ -366,7 +366,7 @@ class Launcher:
                         if ready:
                             self.publish_client(session)
                         elif time.monotonic() > deadline:
-                            raise SetupError('The robot camera did not become ready.')
+                            raise SetupError('Localization, RGB-D, or thermal did not become ready.')
         except InterruptedError:
             pass
         except SetupError as error:
@@ -402,7 +402,8 @@ def policy_ready(run, port):
         req = Request(client['url'] + '/observations', headers={'Authorization': 'Bearer ' + client['token']})
         with urlopen(req, timeout=.5) as response:
             obs = json.load(response)
-        return obs['localization_status'] == 'ready' and obs['rgbd']['status'] == 'ready'
+        return (obs['localization_status'] == 'ready' and obs['rgbd']['status'] == 'ready'
+                and obs['thermal']['status'] == 'ready')
     except (OSError, ValueError, KeyError):
         return False
 

@@ -3,6 +3,7 @@
 import base64
 from copy import deepcopy
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -159,6 +160,18 @@ def test_active_client_path_tracks_the_ready_run_and_is_cleared(tmp_path, monkey
     assert launcher.status()['phase'] == 'error'
     assert 'client' not in launcher.status()
     assert not launcher.client_path.is_symlink()
+
+
+def test_policy_readiness_waits_for_thermal(tmp_path, monkeypatch):
+    (tmp_path / 'policy-client.json').write_text(json.dumps({
+        'url': 'http://127.0.0.1:8091/policy/v1/runs/synthetic', 'token': 'synthetic-token'}))
+    observation = {'localization_status': 'ready', 'rgbd': {'status': 'ready'}}
+    monkeypatch.setattr(gazebo_setup, 'urlopen',
+                        lambda *_a, **_kw: io.StringIO(json.dumps(observation)))
+    assert not gazebo_setup.policy_ready(tmp_path, 8091)
+    for status in ('missing', 'stale', 'ready'):
+        observation['thermal'] = {'status': status}
+        assert gazebo_setup.policy_ready(tmp_path, 8091) is (status == 'ready')
 
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='Node is optional for the standalone launcher')

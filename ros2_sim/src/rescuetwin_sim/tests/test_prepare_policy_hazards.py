@@ -15,7 +15,7 @@ def prepare(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'scripts'))
     import prepare_policy_run
 
-    monkeypatch.setattr(prepare_policy_run, 'instrument_robot', lambda _, target: target.mkdir(parents=True))
+    monkeypatch.setattr(prepare_policy_run, 'instrument_robot', lambda _, target, **kw: target.mkdir(parents=True))
     return prepare_policy_run.prepare
 
 
@@ -25,6 +25,7 @@ def test_prepared_ignition_matches_grid_and_has_local_textures(tmp_path, prepare
     config = json.loads((run / 'policy.json').read_text())
     assert config['hazard_visuals'] == {'version': 1, 'ceiling_m': 2.4}
     assert config['seed'] == 17 and config['ignitions'] == [[13, 6]]
+    assert config['thermal_camera'] == {'enabled': True, 'transmission_per_m': 1.}
     world = ET.parse(run / 'world.sdf')
     emitters = world.findall("world/model[@name='rescuetwin_hazard_effects']/link/particle_emitter")
     active = [emitter for emitter in emitters if emitter.findtext('emitting') == 'true']
@@ -102,10 +103,7 @@ def test_invalid_ignition_leaves_output_path_unused(tmp_path, prepare, ignitions
     assert not run.exists()
 
 
-def test_thermal_fixture_is_public_and_independent_of_camera_enablement(tmp_path, prepare, monkeypatch):
-    import prepare_policy_run
-
-    monkeypatch.setattr(prepare_policy_run, 'instrument_robot', lambda _, target, **kw: target.mkdir(parents=True))
+def test_thermal_fixture_is_public_and_independent_of_camera_enablement(tmp_path, prepare):
     thermal = dict(enabled=True, target='occluded', view='far', warm_background=True,
                    transmission_per_m=.8, profile={})
     enabled, baseline = tmp_path / 'enabled', tmp_path / 'baseline'
@@ -119,3 +117,26 @@ def test_thermal_fixture_is_public_and_independent_of_camera_enablement(tmp_path
     assert 'hazard_visuals' not in config and config['thermal_fixture'] == thermal
     with pytest.raises(ValueError, match='without fire particles'):
         prepare(tmp_path / 'mixed', None, None, [[13, 6]], 7, thermal=thermal)
+
+
+def test_default_fire_run_instruments_both_cameras(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'scripts'))
+    from prepare_policy_run import prepare
+
+    model = tmp_path / 'models/turtlebot3_burger'
+    model.mkdir(parents=True)
+    (model / 'model.config').write_text('<model/>')
+    (model / 'model.sdf').write_text('''
+    <sdf version="1.8"><model name="turtlebot3_burger">
+      <link name="base_link"/><link name="base_scan"/>
+      <plugin name="gz::sim::systems::DiffDrive"><topic>/cmd_vel</topic></plugin>
+    </model></sdf>''')
+    for disabled in (False, True):
+        run = tmp_path / f'disabled-{disabled}'
+        prepare(run, model.parent, None, [[13, 6]], 7, thermal_disabled=disabled)
+        sensors = ET.parse(run / 'models/turtlebot3_burger/model.sdf').findall('model/link/sensor')
+        assert [sensor.get('type') for sensor in sensors] == (
+            ['rgbd_camera'] if disabled else ['rgbd_camera', 'thermal'])
+        config = json.loads((run / 'policy.json').read_text())
+        assert config['thermal_camera']['enabled'] is not disabled
+        assert 'thermal_fixture' not in config

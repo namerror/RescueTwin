@@ -45,6 +45,19 @@ Visualization Manager:
         Durability Policy: Volatile
         Value: /rescuetwin/rgbd/depth_image
       Value: true
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Name: Robot thermal
+      Min Value: 27815
+      Max Value: 31815
+      Normalize Range: false
+      Topic:
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Value: /rescuetwin/thermal/image
+      Value: true
   Global Options:
     Fixed Frame: base_footprint
     Frame Rate: 30

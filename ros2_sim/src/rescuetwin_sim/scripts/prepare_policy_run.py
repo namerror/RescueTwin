@@ -167,7 +167,7 @@ def validate_ignitions(scene, blocked, spawn_cell, ignitions):
         used.add(cell)
 
 
-def prepare(output, models, floor, ignitions, seed, *, thermal=None):
+def prepare(output, models, floor, ignitions, seed, *, thermal=None, thermal_disabled=False):
     if output.exists():
         raise ValueError('choose a fresh output directory')
     if thermal and (floor is not None or ignitions):
@@ -199,6 +199,8 @@ def prepare(output, models, floor, ignitions, seed, *, thermal=None):
     if thermal:
         add_thermal_fixture(world, thermal['target'], thermal['warm_background'])
         config['thermal_fixture'] = thermal
+    else:
+        config['thermal_camera'] = dict(enabled=not thermal_disabled, transmission_per_m=1.)
     if ignitions:
         add_emitters(world, grid, ignitions)
         height = scene['mesh'].get('wall_height')
@@ -208,10 +210,8 @@ def prepare(output, models, floor, ignitions, seed, *, thermal=None):
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
         staged = Path(temporary) / 'run'
         robot_dir = staged / 'models/turtlebot3_burger'
-        if thermal and thermal['enabled']:
-            instrument_robot(models, robot_dir, thermal=True)
-        else:
-            instrument_robot(models, robot_dir)
+        thermal_enabled = thermal['enabled'] if thermal else not thermal_disabled
+        instrument_robot(models, robot_dir, thermal=thermal_enabled)
         if floor is not None:
             source_scan = (floor / 'scan').resolve()
             (staged / 'scan').symlink_to(source_scan, target_is_directory=True)
@@ -241,7 +241,7 @@ def main():
     parser.add_argument('--thermal-fixture', choices=THERMAL_TARGETS)
     parser.add_argument('--thermal-view', choices=('near', 'far'), default='near')
     parser.add_argument('--thermal-warm-background', action='store_true')
-    parser.add_argument('--thermal-disabled', action='store_true', help='Prepare the same fixture without thermal rendering.')
+    parser.add_argument('--thermal-disabled', action='store_true', help='Prepare the run without thermal rendering.')
     parser.add_argument('--lwir-transmission-per-m', type=float, default=1.)
     parser.add_argument('--thermal-profile', type=Path, help='JSON calibration output from the thermal bench.')
     args = parser.parse_args()
@@ -253,10 +253,11 @@ def main():
         thermal = dict(target=args.thermal_fixture, view=args.thermal_view,
                        warm_background=args.thermal_warm_background, enabled=not args.thermal_disabled,
                        transmission_per_m=args.lwir_transmission_per_m, profile=profile)
-    elif (args.thermal_view != 'near' or args.thermal_warm_background or args.thermal_disabled
+    elif (args.thermal_view != 'near' or args.thermal_warm_background
           or args.lwir_transmission_per_m != 1. or args.thermal_profile):
         parser.error('Thermal options require --thermal-fixture')
-    prepare(args.output, args.model_dir, args.floor, args.ignition, args.seed, thermal=thermal)
+    prepare(args.output, args.model_dir, args.floor, args.ignition, args.seed,
+            thermal=thermal, thermal_disabled=args.thermal_disabled)
 
 
 if __name__ == '__main__':

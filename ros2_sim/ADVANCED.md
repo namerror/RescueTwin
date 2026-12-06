@@ -50,8 +50,9 @@ ros2 launch rescuetwin_sim bringup.launch.py
 
 Bring-up prepares the public two-room floor with the TurtleBot3 Burger on first
 launch and reuses it afterward. Gazebo shows the simulation world. RViz shows
-the robot’s first-person RGB and grayscale depth on the left, with the robot’s
-axes and a reference grid in the center.
+the robot’s RGB, depth, and thermal images, with the robot’s axes and a
+reference grid in the center. Choose a fresh `run_dir` to add thermal to a world
+prepared before the camera became a default.
 
 Leave terminal 1 running. When Uvicorn reports that it is listening on
 `127.0.0.1:8091`, the policy example can connect. The launcher prints the path
