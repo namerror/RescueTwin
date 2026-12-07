@@ -45,13 +45,13 @@ class Client:
             raise PolicyError(f'Could not read a valid policy client file at {descriptor_path}.') from None
         return cls(descriptor)
 
-    def request(self, route, payload=None):
+    def request(self, route, payload=None, *, timeout=2):
         body = None if payload is None else json.dumps(payload).encode()
         request = urllib.request.Request(
             self.url + route, data=body,
             headers={'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json'},
         )
-        with urllib.request.urlopen(request, timeout=2) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response)
 
     def renew(self):
@@ -82,6 +82,8 @@ def parse_args(argv):
     parser.add_argument('--client', type=Path, help='Policy client file (defaults to the active Gazebo setup run)')
     modes = parser.add_subparsers(dest='mode', required=True)
     pose = modes.add_parser('pose')
+    pose.add_argument('--require-rgbd', action='store_true',
+                      help='Wait for a fresh RGB-D frame before taking the motion lease')
     for key in ('x', 'y', 'yaw'):
         pose.add_argument(key, type=float)
     velocity = modes.add_parser('velocity')
@@ -96,6 +98,20 @@ def parse_args(argv):
     return args
 
 
+def wait_for_rgbd(client):
+    deadline = time.monotonic() + 10
+    while (remaining := deadline - time.monotonic()) > 0:
+        result = client.request('/frames/latest', timeout=min(2, remaining))
+        if result['status'] == 'ready':
+            frame = result['frame']
+            print(f"RGB-D frame {frame['stamp_ns']} ns, {frame['width']} × {frame['height']}")
+            return
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(.1, remaining))
+    raise PolicyError('No fresh RGB-D frame within 10 seconds. Check that Gazebo is running and unpaused.')
+
+
 def run(client, args):
     deadline = time.monotonic() + 10
     observation = client.request('/observations')
@@ -106,6 +122,8 @@ def run(client, args):
         raise PolicyError('Robot localization is unavailable. Check that Gazebo is running and unpaused.')
     print('Starting pose:', observation['pose'], 'hazards:', observation['hazard'],
           'camera:', observation['rgbd']['status'])
+    if args.mode == 'pose' and args.require_rgbd:
+        wait_for_rgbd(client)
     try:
         client.acquire()
         if args.mode == 'pose':

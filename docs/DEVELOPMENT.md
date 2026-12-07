@@ -36,7 +36,11 @@ Dependency updates must include `uv.lock` or frontend `package-lock.json` as app
 
 ## Interfaces
 
-The localhost API has no authentication. FastAPI exposes its generated endpoint schemas at `/docs`.
+For external algorithms in Gazebo, see the [algorithm integration guide](ALGORITHM_INTEGRATION.md)
+for the run-scoped policy API and ROS 2 topic reference.
+
+The browser workbench's localhost API has no authentication. FastAPI exposes its
+generated endpoint schemas at `/docs`.
 
 | Interface | Purpose |
 | --- | --- |

@@ -69,8 +69,9 @@ Building scans and property records are real; people, robot, fire, smoke, and ca
 
 For Gazebo and the robotics policy API, run `./setup.sh --gazebo` to choose a
 floor and place a human or ignition points. See the [Gazebo quickstart](ros2_sim/README.md) for
-one-time prerequisites. The steps below launch the browser workbench for
-rehearsals in building scans.
+one-time prerequisites and the [algorithm integration guide](docs/ALGORITHM_INTEGRATION.md)
+for the HTTP API, ROS 2 topics, and controller examples. The steps below launch
+the browser workbench for rehearsals in building scans.
 
 **The demo data was provided by Matterport/CoStar and cannot be published with this repository.** Start with authorized sponsor access and a private reviewed scene manifest ([setup details](docs/DATA.md)).
 
