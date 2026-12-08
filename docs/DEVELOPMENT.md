@@ -30,6 +30,12 @@ npm run dev
 
 The registry uses `RESCUETWIN_DATA` (default `data/prepared`). Explicit `RESCUETWIN_SCENE` selects a scene; otherwise the configured `RESCUETWIN_MODEL_ID` is preferred, then the first valid local sponsor scene, then the synthetic fixture. `.env` is read by the launcher; export variables when starting services directly.
 
+### Sentry monitoring
+
+For an isolated synthetic-only session, start the manual services above with `RESCUETWIN_DATA` and `RESCUETWIN_RUNS` pointing to empty directories. Export the backend project's `SENTRY_DSN` for Uvicorn and the frontend project's `VITE_SENTRY_DSN` for Vite. Each SDK starts only when its DSN is set. Keep the DSNs unset in sessions with sponsor scenes, private recordings, or other private inputs. Exception messages and span names can contain application data. Session Replay and automatic console and model logging are disabled.
+
+Both SDKs sample all development traces and 10% in production. The API uses `SENTRY_ENVIRONMENT` (default `development`) and `SENTRY_RELEASE`. Vite uses its build mode for the environment and takes `VITE_SENTRY_RELEASE` at build time. Use the same commit SHA for both releases. Upload frontend source maps through the release build before enabling production monitoring so errors can be traced to TypeScript source.
+
 The desktop GPU stack is constrained in `pyproject.toml` to PyTorch 2.11.0, torchvision 0.26.0, Triton 3.6.0 and matching CUDA libraries. Keep these constraints aligned with the other local GPU projects so uv can share cached package files.
 
 Dependency updates must include `uv.lock` or frontend `package-lock.json` as appropriate. Keep artifacts under ignored `data/` or frontend build/cache directories.

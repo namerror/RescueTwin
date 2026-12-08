@@ -1,3 +1,4 @@
+import './monitoring';
 import { hazardSprites } from './hazardSprites';
 import { setupModelLibrary } from './modelLibrary';
 import { loadHumans, humanReady, validHumanVariant, makeHuman as createHuman, type HumanVariant } from './humans';
