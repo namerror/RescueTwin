@@ -19,10 +19,10 @@ import numpy as np
 from pydantic import BaseModel, Field, FiniteFloat
 import uvicorn
 
-from .core import Scene
 from .gazebo_hazards import ParticleLayout, ParticlePublisher
 from .hazards import HazardField
 from .policy_motion import Clearance, Motion, SPEED, TURN
+from .scene_geometry import Scene
 from .thermal import ThermalModel, frame_payload
 
 HAZARD_STEP_NS = 200_000_000

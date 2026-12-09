@@ -30,6 +30,9 @@ def start(context):
         raise RuntimeError('prepared policy worlds require policy_python')
     if os.environ.get('GZ_SIM_RESOURCE_PATH'):
         resources.append(os.environ['GZ_SIM_RESOURCE_PATH'])
+    system_paths = [str(Path(get_package_prefix('rescuetwin_sim')) / 'lib')]
+    if os.environ.get('GZ_SIM_SYSTEM_PLUGIN_PATH'):
+        system_paths.append(os.environ['GZ_SIM_SYSTEM_PLUGIN_PATH'])
     args = ['gz', 'sim', '-r']
     if gui == 'false':
         args.append('-s')
@@ -48,6 +51,7 @@ def start(context):
             additional_env={
                 'GZ_SIM_RESOURCE_PATH': os.pathsep.join(resources),
                 'GZ_MESH_FORCE_ASSIMP': '1',
+                'GZ_SIM_SYSTEM_PLUGIN_PATH': os.pathsep.join(system_paths),
             },
             output='screen',
             on_exit=[Shutdown()],

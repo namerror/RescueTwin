@@ -99,8 +99,9 @@ def test_private_run_reuses_mesh_with_complete_normals(tmp_path, prepare, privat
 
 
 @pytest.mark.parametrize('use_private', [False, True])
+@pytest.mark.parametrize('viewer_human_pose', [False, True])
 def test_stationary_human_uses_local_mesh_and_temperature(
-    tmp_path, prepare, private_floor, use_private, monkeypatch,
+    tmp_path, prepare, private_floor, use_private, viewer_human_pose, monkeypatch,
 ):
     import human_mesh
 
@@ -120,8 +121,9 @@ def test_stationary_human_uses_local_mesh_and_temperature(
 
     run = tmp_path / 'person'
     empty = tmp_path / 'empty'
-    prepare(run, None, floor, [], 7, human_cell=[13, 9], human_mesh=source)
-    prepare(empty, None, floor, [], 7)
+    prepare(run, None, floor, [], 7, human_cell=[13, 9], human_mesh=source,
+            viewer_human_pose=viewer_human_pose)
+    prepare(empty, None, floor, [], 7, viewer_human_pose=viewer_human_pose)
     world = ET.parse(run / 'world.sdf')
     empty_world = ET.parse(empty / 'world.sdf')
     human = world.find("world/model[@name='search_human']")
@@ -132,6 +134,10 @@ def test_stationary_human_uses_local_mesh_and_temperature(
     assert human.findtext('link/visual/geometry/mesh/uri') == 'human/survivor-static.glb'
     assert (run / 'human/survivor-static.glb').read_bytes() == BAKED_GLB
     assert empty_world.find("world/model[@name='search_human']") is None
+    exporter = "world/plugin[@name='rescuetwin::ViewerHumanPose']"
+    assert empty_world.find(exporter) is None
+    assert world.findtext(exporter + '/output') == (
+        str(run / 'viewer-human-pose.json') if viewer_human_pose else None)
     camera = 'world/gui/plugin[@filename="MinimalScene"]/camera_pose'
     assert (world.findtext(camera) == empty_world.findtext(camera)) is use_private
     assert world.findtext('world/include/pose') == empty_world.findtext('world/include/pose')

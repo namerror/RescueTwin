@@ -9,7 +9,6 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
-    "@sentry/browser": "^11.24.0",
     "three": "^0.180.0"
   },
   "devDependencies": {

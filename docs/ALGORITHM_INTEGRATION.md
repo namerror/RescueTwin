@@ -62,8 +62,9 @@ The gateway binds to localhost and writes a `policy-client.json` descriptor for
 each run. Its `url` is the base URL ending in `/policy/v1/runs/{run_id}`. Send
 `Authorization: Bearer <token>` on every request and `Content-Type: application/json`
 for POST bodies. Keep the descriptor local. For `./setup.sh --gazebo`, the active
-copy is `data/ros2_sim/launcher/policy-client.json`. The Python example finds it
-automatically. For direct ROS launch, pass `--client` or call
+copy is `data/ros2_sim/launcher/policy-client.json`. The Python example finds it automatically. For the lightweight viewer, pass
+`--client data/ros2_sim/lightweight/policy-client.json` to select its independent run.
+For direct ROS launch, pass `--client` or call
 `Client.from_descriptor(path)` using the path printed by the launcher.
 To reuse the example client in a Python script, put the checkout on your Python
 import path and import `Client` from `ros2_sim.examples.policy_client`.

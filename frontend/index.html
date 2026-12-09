@@ -1,14 +1,85 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#181c20" />
-    <meta name="description" content="RescueTwin synthetic emergency simulation and scenario workbench." />
-    <title>RescueTwin</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#111a1f">
+  <title>RescueTwin</title>
+  <script type="module" src="/src/main.ts"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>RescueTwin</h1>
+      <div class="actions">
+        <button id="launch" type="button" disabled>Start simulation</button>
+        <button id="stop" type="button" hidden>Stop simulation</button>
+      </div>
+    </header>
+    <p id="status" role="status"></p>
+    <p id="client" hidden>Policy client file <code></code></p>
+    <section id="setup" aria-label="Simulation setup">
+      <label for="floor">Floor</label>
+    <select id="floor" disabled></select>
+    <p id="private-help" class="hint" hidden>Compatible private scans appear here after the one-time scene setup in <code>docs/DATA.md</code>.</p>
+    <div class="tools">
+      <label for="placement-tool">Place</label>
+      <select id="placement-tool" class="placement-tool" disabled>
+        <option value="human">Human</option>
+        <option value="ignition">Ignition</option>
+      </select>
+      <button id="human-preset" type="button" hidden>Human search</button>
+      <button id="demo" type="button" hidden>Fire demo</button>
+      <button id="clear" type="button" disabled>Clear air</button>
+      <span id="count">0 ignitions</span>
+    </div>
+    <p class="hint" id="map-help">Select a floor cell to place or remove the selected item. With the map focused, use the arrow keys and Space.</p>
+    <div class="map">
+      <canvas id="map" tabindex="0" aria-label="Floor map" aria-describedby="map-help placement"></canvas>
+    </div>
+    <div class="legend">
+      <span><i style="--swatch:#374751"></i>Blocked</span>
+      <span><i style="--swatch:#73cfe5"></i>Robot spawn</span>
+      <span><i style="--swatch:#84dbaa"></i>Exit</span>
+      <span><i style="--swatch:#eac1fc"></i>Human</span>
+      <span><i style="--swatch:#ff8d60"></i>Ignition</span>
+    </div>
+
+      <p id="placement" role="status"></p>
+    </section>
+
+    <section id="live" aria-label="Live simulation" hidden>
+      <section class="view-panel" aria-labelledby="floor-name">
+        <div class="panel-header">
+          <div>
+            <h2 id="floor-name">Floor view</h2>
+            <span id="human-label" class="hint" hidden>Simulated human · operator view</span>
+          </div>
+          <button id="reset-view" type="button">Reset view</button>
+        </div>
+        <div id="viewport" aria-label="Three-dimensional floor and robot view"></div>
+        <p id="view-error" role="status" hidden></p>
+        <dl class="telemetry">
+          <div><dt>Simulation time</dt><dd id="clock">—</dd></div>
+          <div><dt>Localization</dt><dd id="localization">Waiting</dd></div>
+          <div><dt>Local heat</dt><dd id="heat">—</dd></div>
+          <div><dt>Local smoke</dt><dd id="smoke">—</dd></div>
+        </dl>
+        <p class="hint">Heat and smoke are normalized simulation readings.</p>
+      </section>
+      <section class="camera-panel" aria-labelledby="camera-title">
+        <div class="panel-header">
+          <h2 id="camera-title">Robot RGB-D</h2>
+          <span id="camera-status" role="status">Waiting for camera</span>
+        </div>
+        <div class="camera-pair">
+          <figure><figcaption>RGB</figcaption><canvas id="rgb" aria-label="Gazebo RGB preview"></canvas></figure>
+          <figure><figcaption>Depth</figcaption><canvas id="depth" aria-label="Gazebo depth preview"></canvas></figure>
+        </div>
+        <div class="depth-scale" aria-label="Depth scale, near to far"><span>0.08 m</span><i></i><span>8 m</span></div>
+        <p class="hint depth-key"><span></span> Invalid depth</p>
+      </section>
+    </section>
+  </main>
+</body>
 </html>
