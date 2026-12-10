@@ -15,28 +15,10 @@ from .core import CAMERA_RANGE_M, HAZARD_PREVIEW_LIMIT_S, Simulation, compare
 from .scenes import asset_file, available, default_scene
 
 if sentry_dsn := os.environ.get('SENTRY_DSN'):
-    import sentry_sdk
-    from sentry_sdk.integrations.fastapi import FastApiIntegration
-    from sentry_sdk.integrations.starlette import StarletteIntegration
     from sentry_sdk.logger import info as sentry_log_info
+    from .monitoring import initialize
 
-    sentry_environment = os.environ.get('SENTRY_ENVIRONMENT', 'development')
-    sentry_sdk.init(
-        dsn=sentry_dsn,
-        environment=sentry_environment,
-        traces_sample_rate=1.0 if sentry_environment == 'development' else 0.1,
-        integrations=[StarletteIntegration(), FastApiIntegration()],
-        default_integrations=False,
-        auto_enabling_integrations=False,
-        data_collection={
-            'user_info': False,
-            'http_bodies': [],
-            'http_headers': {'mode': 'allowlist', 'terms': []},
-            'cookies': {'mode': 'allowlist', 'terms': []},
-            'url_query_params': {'mode': 'allowlist', 'terms': []},
-            'stack_frame_variables': False,
-        },
-    )
+    initialize('legacy-api', fastapi=True)
 
 FRAME_TIMEOUT_S = float(os.environ.get('RESCUETWIN_FRAME_TIMEOUT', '10'))
 AGENT_PERIOD_S = float(os.environ.get('RESCUETWIN_AGENT_PERIOD', '5'))

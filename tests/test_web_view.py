@@ -27,6 +27,25 @@ def test_preview_preserves_pair_and_invalid_depth():
     assert struct.unpack_from('<4H', base64.b64decode(result['depth_mm'])) == (1250, 0, 1250, 0)
 
 
+@pytest.mark.parametrize('public_only', [False, True])
+def test_browser_monitoring_config_and_public_floor_gate(tmp_path, monkeypatch, public_only):
+    monkeypatch.setenv('RESCUETWIN_SENTRY_PUBLIC_ONLY', '1' if public_only else '0')
+    monkeypatch.delenv('SENTRY_DSN', raising=False)
+    monkeypatch.setenv('VITE_SENTRY_DSN', 'https://public-key@ingest.example.test/123')
+    bundle = tmp_path / 'prepared' / 'private-model' / 'bundle'
+    bundle.mkdir(parents=True)
+    (bundle / 'scene.json').write_text(json.dumps(setup.public_floor()))
+    launcher = setup.Launcher(tmp_path / 'ros', tmp_path / 'prepared', lightweight=True)
+    launcher.start_monitoring()
+    catalog = launcher.catalog()
+    assert len(catalog['floors']) == (1 if public_only else 2)
+    assert bool(launcher.browser_monitoring) == public_only
+    assert launcher.browser_ingest == ('https://ingest.example.test' if public_only else None)
+    if public_only:
+        with pytest.raises(setup.SetupError, match='Choose a floor'):
+            launcher.start({'floor': 'private-model'})
+
+
 @pytest.fixture
 def live(tmp_path):
     launcher = setup.Launcher(tmp_path / 'ros', tmp_path / 'prepared', True, lightweight=True)

@@ -1,6 +1,9 @@
 import './styles.css';
-import '../../scripts/gazebo_setup.js';
+import { reportViewerError, startMonitoring } from './monitoring';
 import type { Floor, FloorView, HumanPose, Pose } from './floorView';
+
+await startMonitoring().catch(() => {});
+await import('../../scripts/gazebo_setup.js');
 
 type SetupStatus = { phase: string; run_id?: string };
 type Telemetry = {
@@ -120,8 +123,9 @@ class LiveRun {
       byId('human-label').hidden = !floor.has_human;
       view ??= new FloorView(byId('viewport'));
       await view.load(floor, this.url);
-    } catch {
+    } catch (cause) {
       if (this.lifetime.signal.aborted) return;
+      reportViewerError(cause);
       const error = byId('view-error');
       error.textContent = 'The 3D floor could not be displayed.';
       error.hidden = false;

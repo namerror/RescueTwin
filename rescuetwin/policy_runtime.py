@@ -389,7 +389,7 @@ class Runtime:
         return app
 
 
-def serve(path, port, particle_publisher=None):
+def serve(path, port, particle_publisher=None, *, monitor=None):
     import rclpy
     from geometry_msgs.msg import TwistStamped
     from nav_msgs.msg import Odometry
@@ -467,6 +467,10 @@ def serve(path, port, particle_publisher=None):
             rclpy.spin(node)
         except rclpy.executors.ExternalShutdownException:
             pass
+        except Exception:
+            if monitor:
+                monitor.capture_exception()
+            raise
         finally:
             server.should_exit = True
 
@@ -480,6 +484,9 @@ def serve(path, port, particle_publisher=None):
         if runtime.hazard_visuals:
             publisher = ParticlePublisher(particle_publisher)
         thread.start()
+        if monitor:
+            from sentry_sdk.logger import info
+            info('RescueTwin policy gateway started')
         server.run()
     except KeyboardInterrupt:
         pass
@@ -498,7 +505,23 @@ def main():
     parser.add_argument('--port', type=int, default=8091)
     parser.add_argument('--particle-publisher', type=Path)
     args = parser.parse_args()
-    serve(args.config, args.port, args.particle_publisher)
+    monitor = None
+    scan = args.config.parent / 'scan'
+    if (os.environ.get('RESCUETWIN_SENTRY_PUBLIC_ONLY') == '1' and os.environ.get('SENTRY_DSN')
+            and not (scan.exists() or scan.is_symlink())):
+        import sentry_sdk
+        from .monitoring import initialize
+        if initialize('policy-gateway', fastapi=True):
+            monitor = sentry_sdk
+    try:
+        serve(args.config, args.port, args.particle_publisher, monitor=monitor)
+    except Exception:
+        if monitor:
+            monitor.capture_exception()
+        raise
+    finally:
+        if monitor:
+            monitor.flush(timeout=2)
 
 
 if __name__ == '__main__':

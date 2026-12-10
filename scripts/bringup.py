@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import hashlib
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -256,6 +257,13 @@ def port(value):
     return number
 
 
+def ensure_monitoring_python():
+    if (os.environ.get('RESCUETWIN_SENTRY_PUBLIC_ONLY') == '1' and os.environ.get('SENTRY_DSN')
+            and find_spec('sentry_sdk') is None):
+        python = bootstrap(os.environ)
+        os.execve(python, [str(python), *sys.argv], os.environ)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Open the lightweight Gazebo viewer or prepare local scene bundles.',
@@ -290,6 +298,7 @@ def main():
         from gazebo_setup import Launcher, serve
     ros_data = ROOT / 'data/ros2_sim'
     bundles = ROOT / 'data/prepared' if args.import_scenes else Path(env.get('RESCUETWIN_DATA', ROOT / 'data/prepared'))
+    ensure_monitoring_python()
     launcher = Launcher(ros_data, bundles, headless=True, lightweight=True, selected_model=model)
     if launcher.settings.get('_selected') and not args.import_scenes:
         launcher.selected_model = None

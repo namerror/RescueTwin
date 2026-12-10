@@ -16,6 +16,12 @@ For frontend development, launch the lightweight server first with `RESCUETWIN_F
 
 Offline tests use synthetic inputs. Set `RESCUETWIN_TEST_BUNDLE` and `RESCUETWIN_TEST_ANNOTATION` only for authorized local checks. Keep generated worlds, logs, and captures in ignored directories.
 
+### Sentry monitoring
+
+Set `RESCUETWIN_SENTRY_PUBLIC_ONLY=1` to limit the launcher to the built-in public floor. Set `SENTRY_DSN` to the backend project key for the launcher and ROS 2 policy gateway and `VITE_SENTRY_DSN` to the frontend project key for the lightweight browser. Put the settings in the ignored root `.env` for `./setup.sh`, or export them for `./setup.sh --gazebo`. The lightweight launcher supplies browser configuration at runtime, so changing a DSN takes effect on restart without a rebuild.
+
+Sentry reports launcher and gateway errors, unexpected simulator exits, browser rendering errors, and a few lifecycle logs. Browser traces cover floor discovery and start/stop requests. The gateway uses FastAPI instrumentation. Trace sampling is 100% in the default `development` environment and 10% otherwise. Use `SENTRY_ENVIRONMENT` to select the environment and `SENTRY_RELEASE` to label the version. The browser can override the release with `VITE_SENTRY_RELEASE`. Camera frames, request bodies, request headers, stack locals, and Session Replay are excluded. Leave public-only mode unset to open private floors with monitoring disabled.
+
 ## Local launcher and viewer interfaces
 
 Both setup pages use `GET /api/floors`, `GET /api/status`, `POST /api/launch`, and `POST /api/stop`. The launch request includes floor ID, floor revision, ignition cells, and optional human cell. Placements are integer `[column, row]` pairs. Only open, eligible cells can be edited. The lightweight status adds `run_id` when ready.
