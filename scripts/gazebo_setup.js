@@ -21,6 +21,7 @@ if (typeof document !== 'undefined') {
   let cursor;
   let busy = false;
   let pending = false;
+  let statusGeneration = 0;
   let ignitions = new Map();
   let humanCell = null;
 
@@ -151,10 +152,12 @@ if (typeof document !== 'undefined') {
     client.hidden = !state.client;
     client.querySelector('code').textContent = state.client ?? '';
     controls();
+    document.dispatchEvent(new CustomEvent('rescuetwin:status', {detail: state}));
   }
 
   async function submit(path, body) {
     pending = true;
+    statusGeneration++;
     placement('');
     controls();
     try {
@@ -216,11 +219,13 @@ if (typeof document !== 'undefined') {
   }));
   async function poll() {
     if (!pending) {
+      const generation = statusGeneration;
       try {
         const status = await request('/api/status');
-        if (!pending) showStatus(status);
+        if (generation === statusGeneration) showStatus(status);
+      } catch {
+        if (generation === statusGeneration) showStatus({phase: 'error', message: 'The local setup process is unavailable.'});
       }
-      catch { showStatus({phase: 'error', message: 'The local setup process is unavailable.'}); }
     }
     window.setTimeout(poll, 750);
   }

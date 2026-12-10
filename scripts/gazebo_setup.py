@@ -1,12 +1,15 @@
 """Local setup screen and process supervisor for the Gazebo policy simulator."""
 
 from argparse import ArgumentParser
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import mimetypes
 import os
+import re
 from pathlib import Path
 import secrets
 import shlex
@@ -19,6 +22,7 @@ import tempfile
 from threading import Event, Lock, Thread
 import time
 import traceback
+from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import Request, urlopen
 import uuid
 import webbrowser
@@ -34,8 +38,13 @@ from prepare_policy_run import (
 )
 from prepare_world import prepare as prepare_scan, validate_floor
 
+if __package__:
+    from .web_view import OBSERVATION_INTERVAL, WebView
+else:
+    from web_view import OBSERVATION_INTERVAL, WebView
 
-class SetupError(Exception):
+
+class SetupError(RuntimeError):
     pass
 
 
@@ -93,10 +102,12 @@ def private_floor(bundle, reviewed=None, spawn=None):
     return Floor(identity, scene.get('name') or 'Private floor', scene, spawn, bundle, reviewed, revision)
 
 
-def discover_floors(ros_data, bundles):
+def discover_floors(ros_data, bundles, *, public_only=False):
     scene = public_floor()
     public = Floor('public', scene['name'], scene, PUBLIC_SPAWN, revision=digest(json.dumps(scene).encode()))
     floors = {'public': public}
+    if public_only:
+        return floors
     reviewed_bundles = set()
     reviewed_poses = set()
     for manifest in sorted(ros_data.glob('*/source.json')):
@@ -174,13 +185,16 @@ class Session:
     phase: str = 'starting'
     message: str = 'Checking Gazebo setup…'
     worker: Thread | None = None
+    view: WebView | None = None
 
 
 class Launcher:
-    def __init__(self, ros_data, bundle_root, headless=False):
+    def __init__(self, ros_data, bundle_root, headless=False, *, lightweight=False, selected_model=None):
         self.ros_data = ros_data
         self.bundle_root = bundle_root
-        self.state_dir = ros_data / 'launcher'
+        self.lightweight = lightweight
+        self.selected_model = selected_model
+        self.state_dir = ros_data / ('lightweight' if lightweight else 'launcher')
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.client_path = self.state_dir / 'policy-client.json'
         self.settings_path = self.state_dir / 'last-setup.json'
@@ -189,13 +203,61 @@ class Launcher:
         self.lock = Lock()
         self.session = None
         self.headless = headless
+        self.public_only = os.environ.get('RESCUETWIN_SENTRY_PUBLIC_ONLY') == '1'
+        self.sentry = None
+        self.browser_monitoring = {}
+        self.browser_ingest = None
+
+    def start_monitoring(self):
+        if not self.public_only:
+            return
+        if os.environ.get('SENTRY_DSN'):
+            import sentry_sdk
+            from rescuetwin.monitoring import initialize
+            initialize('lightweight-launcher' if self.lightweight else 'engineer-launcher')
+            self.sentry = sentry_sdk
+            self.monitoring_log('RescueTwin launcher started')
+        if self.lightweight and (dsn := os.environ.get('VITE_SENTRY_DSN')):
+            url = urlsplit(dsn)
+            if url.scheme != 'https' or not re.fullmatch(r'[a-zA-Z0-9.-]+', url.hostname or ''):
+                raise SetupError('VITE_SENTRY_DSN must use an HTTPS Sentry ingest host.')
+            self.browser_ingest = f'https://{url.hostname}' + (f':{url.port}' if url.port else '')
+            self.browser_monitoring = dict(
+                dsn=dsn, environment=os.environ.get('SENTRY_ENVIRONMENT', 'development'),
+                release=os.environ.get('VITE_SENTRY_RELEASE') or os.environ.get('SENTRY_RELEASE'),
+            )
+
+    def monitoring_log(self, message):
+        if self.sentry:
+            from sentry_sdk.logger import info
+            info(message)
+
+    @contextmanager
+    def request_span(self, name, headers):
+        if not self.sentry:
+            yield
+            return
+        with self.sentry.isolation_scope():
+            self.sentry.continue_trace({key: headers[key] for key in ('sentry-trace', 'baggage')
+                                        if key in headers})
+            with self.sentry.start_span(name=name, attributes={'sentry.op': 'http.server'}):
+                try:
+                    yield
+                except ConnectionError:
+                    raise
+                except Exception:
+                    self.sentry.capture_exception()
+                    raise
 
     def catalog(self):
-        floors = discover_floors(self.ros_data, self.bundle_root)
+        floors = discover_floors(self.ros_data, self.bundle_root, public_only=self.public_only)
         with self.lock:
             self.floors = floors
+            preferred = next((floor.id for floor in floors.values()
+                              if floor.bundle and floor.bundle.parent.name == self.selected_model), None)
+            selected = self.settings.get('_selected')
             return {'floors': [floor.public(self.settings.get(floor.id, {})) for floor in floors.values()],
-                    'selected': self.settings.get('_selected') if self.settings.get('_selected') in floors else 'public'}
+                    'selected': preferred or (selected if selected in floors else 'public')}
 
     def status(self):
         with self.lock:
@@ -205,7 +267,17 @@ class Launcher:
             state = dict(phase=session.phase, message=session.message)
             if session.phase == 'running':
                 state['client'] = str(self.client_path)
+                if session.view is not None:
+                    state['run_id'] = session.view.id
             return state
+
+    def live_session(self, run_id):
+        with self.lock:
+            session = self.session
+            if (self.lightweight and session and session.phase == 'running' and not session.cancel.is_set()
+                    and session.view and session.view.id == run_id):
+                return session
+        return None
 
     def set_status(self, session, phase, message):
         with self.lock:
@@ -219,8 +291,9 @@ class Launcher:
             self.client_path.symlink_to(descriptor.relative_to(self.state_dir))
             session.phase, session.message = 'running', 'Gazebo, RGB-D, and thermal are ready.'
             example = shlex.quote(str(ROOT / 'ros2_sim/examples/policy_client.py'))
+            descriptor_arg = f' --client {shlex.quote(str(self.client_path))}' if self.lightweight else ''
             print(f'Policy client file: {self.client_path}\n'
-                  f'Try in a second terminal: python3 {example} velocity 0.10 0 2', flush=True)
+                  f'Try in a second terminal: python3 {example}{descriptor_arg} velocity 0.10 0 2', flush=True)
 
     def clear_client(self):
         if self.client_path.is_symlink():
@@ -275,8 +348,10 @@ class Launcher:
     def ensure_tools(self, session, output):
         if not ROS_SETUP.is_file():
             raise SetupError('Install ROS 2 Jazzy and the system packages in the Gazebo quickstart.')
-        if not (os.environ.get('DISPLAY') or (not self.headless and os.environ.get('WAYLAND_DISPLAY'))):
-            raise SetupError('Start setup from a desktop session, or use the headless setup in the quickstart.')
+        virtual_display = self.lightweight and shutil.which('xvfb-run') and shutil.which('xauth')
+        if not (os.environ.get('DISPLAY') or (not self.headless and os.environ.get('WAYLAND_DISPLAY'))
+                or virtual_display):
+            raise SetupError('Start from a desktop with XWayland or install xvfb and xauth for headless rendering.')
         env = source_environment(ROS_SETUP, os.environ.copy())
         uv, colcon = (shutil.which(name, path=env.get('PATH')) for name in ('uv', 'colcon'))
         if not all((uv, colcon, shutil.which('gz', path=env.get('PATH')))):
@@ -351,19 +426,22 @@ class Launcher:
         try:
             with log.open('w') as output:
                 python, models, env = self.ensure_tools(session, output)
+                env.pop('VITE_SENTRY_DSN', None)
+                if not self.public_only:
+                    env.pop('SENTRY_DSN', None)
                 if session.cancel.is_set():
                     return
                 self.set_status(session, 'starting', 'Preparing the selected floor…')
                 private = self.prepare_floor(floor)
                 human_mesh = None
                 if human_cell is not None:
-                    self.set_status(session, 'starting', 'Preparing the prototype human mesh…')
+                    self.set_status(session, 'starting', 'Preparing the human mesh…')
                     self.run_command(session, [sys.executable, '-c',
                                                'from scripts.bringup import prepare_human; prepare_human()'],
-                                     output, env, 'The prototype’s Survivor.glb could not be prepared.')
+                                     output, env, 'The pinned Survivor.glb could not be prepared.')
                     human_mesh = ROOT / 'frontend/public/models/Survivor.glb'
                 prepare(session.run_dir, models, private, ignitions, 7,
-                        human_cell=human_cell, human_mesh=human_mesh)
+                        human_cell=human_cell, human_mesh=human_mesh, viewer_human_pose=self.lightweight)
                 if session.cancel.is_set():
                     return
                 self.set_status(session, 'starting', 'Starting Gazebo and the robot cameras…')
@@ -371,35 +449,55 @@ class Launcher:
                 command = ['ros2', 'launch', 'rescuetwin_sim', 'bringup.launch.py',
                            f'run_dir:={session.run_dir}', f'model_dir:={models}',
                            f'policy_python:={python}', f'policy_port:={port}',
-                           f'ros_domain_id:={100 + secrets.randbelow(100)}',
+                           f'ros_domain_id:={80 + secrets.randbelow(20) if self.lightweight else 100 + secrets.randbelow(100)}',
                            f'gz_partition:=rescuetwin_{session.run_dir.name}']
                 if private:
                     command.extend(['world:=private', f'floor_dir:={private}'])
                 if self.headless:
                     command.append('headless:=true')
+                if self.lightweight and not env.get('DISPLAY'):
+                    command = ['xvfb-run', '-a', *command]
                 process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=output,
                                            stderr=subprocess.STDOUT, start_new_session=True)
                 deadline = time.monotonic() + 60
                 ready = False
-                while not session.cancel.wait(.25):
+                interval = OBSERVATION_INTERVAL if self.lightweight else .25
+                next_tick = time.monotonic() + interval
+                while not session.cancel.wait(max(0., next_tick - time.monotonic())):
+                    next_tick = time.monotonic() + interval
                     if process.poll() is not None:
                         raise SetupError('Gazebo closed.' if ready else 'Gazebo could not start.')
                     if not ready:
                         ready = policy_ready(session.run_dir, port)
                         if ready:
+                            if self.lightweight:
+                                session.view = WebView(session.run_dir, port, floor)
+                                session.view.sample()
                             self.publish_client(session)
+                            self.monitoring_log('RescueTwin simulator ready')
                         elif time.monotonic() > deadline:
                             raise SetupError('Localization, RGB-D, or thermal did not become ready.')
+                    elif session.view is not None:
+                        session.view.sample()
         except InterruptedError:
             pass
         except SetupError as error:
             phase, message = 'error', str(error)
+            if self.sentry and not session.cancel.is_set():
+                with self.sentry.new_scope() as scope:
+                    if process is not None and process.returncode is not None:
+                        scope.set_tag('simulator.exit_code', str(process.returncode))
+                    self.sentry.capture_exception(error)
         except HumanMeshError as error:
             phase, message = 'error', str(error)
+            if self.sentry and not session.cancel.is_set():
+                self.sentry.capture_exception(error)
             with log.open('a') as output:
                 traceback.print_exc(file=output)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
             phase, message = 'error', 'Setup failed. Check the selected floor, its assets, and the local log.'
+            if self.sentry and not session.cancel.is_set():
+                self.sentry.capture_exception()
             with log.open('a') as output:
                 traceback.print_exc(file=output)
         finally:
@@ -434,7 +532,7 @@ def policy_ready(run, port):
         return False
 
 
-def make_handler(launcher):
+def make_handler(launcher, frontend=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -452,20 +550,90 @@ def make_handler(launcher):
             self.end_headers()
             self.wfile.write(data)
 
+        def file(self, path, *, browser_ingest=None):
+            content_type = mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
+            with path.open('rb') as source:
+                self.send_response(200)
+                self.send_header('Content-Type', content_type)
+                self.send_header('Content-Length', str(os.fstat(source.fileno()).st_size))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+                if browser_ingest:
+                    policy += f"; connect-src 'self' {browser_ingest}"
+                self.send_header('Content-Security-Policy', policy)
+                self.end_headers()
+                shutil.copyfileobj(source, self.wfile)
+
+        def stream(self, session):
+            self.connection.settimeout(1.)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            previous = None
+            try:
+                while launcher.live_session(session.view.id) is session:
+                    snapshot = session.view.snapshot()
+                    sequence = snapshot['sequence'] if snapshot else -1
+                    if sequence != previous:
+                        self.wfile.write(f'data: {json.dumps(snapshot)}\n\n'.encode())
+                        self.wfile.flush()
+                        previous = sequence
+                    if session.cancel.wait(OBSERVATION_INTERVAL):
+                        break
+            except OSError:
+                pass
+
+        def viewer(self, path, query):
+            match = re.fullmatch(r'/api/view/v1/runs/([a-f0-9]+)/(.+)', path)
+            session = launcher.live_session(match[1]) if match else None
+            if session:
+                view, route = session.view, match[2]
+                if route == 'scene':
+                    return self.respond(view.scene)
+                if route == 'human.glb' and view.scene['has_human']:
+                    return self.file(view.human_mesh)
+                if route == 'telemetry':
+                    return self.stream(session)
+                if route == 'rgbd':
+                    result = view.camera(parse_qs(query).get('after', [''])[0])
+                    if launcher.live_session(view.id) is session:
+                        return self.respond(result)
+                if route.startswith('assets/'):
+                    asset = view.asset(unquote(route.removeprefix('assets/')))
+                    if asset:
+                        return self.file(asset)
+            self.respond({'error': 'Viewer resource unavailable.'}, status=404)
+
         def allowed(self):
             return self.headers.get('Host') == f'127.0.0.1:{self.server.server_port}'
 
         def do_GET(self):
             if not self.allowed():
                 self.respond({'error': 'Use the local setup URL.'}, status=403)
+            elif frontend is not None and self.path.startswith('/api/view/'):
+                url = urlsplit(self.path)
+                self.viewer(url.path, url.query)
+            elif frontend is not None and self.path == '/':
+                self.file(frontend / 'index.html', browser_ingest=launcher.browser_ingest)
+            elif frontend is not None and re.fullmatch(r'/assets/[\w.-]+', self.path):
+                asset = frontend / self.path.removeprefix('/')
+                if asset.is_file() and asset.resolve().parent == (frontend / 'assets').resolve():
+                    self.file(asset)
+                else:
+                    self.respond({'error': 'Page not found.'}, status=404)
             elif self.path == '/':
                 self.respond(Path(__file__).with_name('gazebo_setup.html').read_bytes(), 'text/html; charset=utf-8')
-            elif self.path == '/setup.js':
+            elif frontend is None and self.path == '/setup.js':
                 self.respond(Path(__file__).with_name('gazebo_setup.js').read_bytes(), 'text/javascript; charset=utf-8')
             elif self.path == '/api/floors':
-                self.respond(launcher.catalog())
+                with launcher.request_span('GET /api/floors', self.headers):
+                    self.respond(launcher.catalog())
             elif self.path == '/api/status':
                 self.respond(launcher.status())
+            elif frontend is not None and self.path == '/api/monitoring':
+                self.respond(launcher.browser_monitoring)
             else:
                 self.respond({'error': 'Page not found.'}, status=404)
 
@@ -479,13 +647,18 @@ def make_handler(launcher):
                 if not 0 < length <= 16_384:
                     raise SetupError('Invalid setup request.')
                 payload = json.loads(self.rfile.read(length))
-                if self.path == '/api/launch':
-                    launcher.start(payload)
-                elif self.path == '/api/stop':
-                    launcher.stop()
-                else:
+                if self.path not in ('/api/launch', '/api/stop'):
                     self.respond({'error': 'Page not found.'}, status=404)
                     return
+                with launcher.request_span(f'POST {self.path}', self.headers):
+                    try:
+                        if self.path == '/api/launch':
+                            launcher.start(payload)
+                        else:
+                            launcher.stop()
+                    except (ValueError, SetupError) as error:
+                        self.respond({'error': str(error)}, status=400)
+                        return
             except (ValueError, SetupError) as error:
                 self.respond({'error': str(error)}, status=400)
                 return
@@ -494,33 +667,79 @@ def make_handler(launcher):
     return Handler
 
 
-def main():
-    parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--headless', action='store_true', help='Launch without Gazebo and RViz windows')
-    parser.add_argument('--no-browser', action='store_true', help='Print the setup URL without opening it')
-    args = parser.parse_args()
-    ros_data = ROOT / 'data/ros2_sim'
-    bundle_root = Path(os.environ.get('RESCUETWIN_DATA', ROOT / 'data/prepared'))
-    launcher = Launcher(ros_data, bundle_root, args.headless)
+def prepare_frontend(state_dir, force=False):
+    frontend = ROOT / 'frontend'
+    stamp = state_dir / 'frontend.json'
+    manifest = frontend / 'package-lock.json'
+    sources = sorted((frontend / 'src').rglob('*'))
+    inputs = [manifest, frontend / 'package.json', frontend / 'index.html', frontend / 'vite.config.ts',
+              frontend / 'tsconfig.json', ROOT / 'scripts/gazebo_setup.js', *sources]
+    lock = digest(manifest.read_bytes())
+    fingerprint = digest(b''.join(path.read_bytes() for path in inputs if path.is_file()))
+    output = frontend / 'dist'
+    installed = load_settings(stamp)
+    npm = shutil.which('npm')
+    if not npm:
+        raise SetupError('Install Node and npm to build the lightweight viewer.')
+    local_lock = frontend / 'node_modules/.package-lock.json'
+    if (force or installed.get('lock') != lock or not local_lock.is_file()
+            or installed.get('modules') != digest(local_lock.read_bytes())):
+        subprocess.run([npm, 'ci', '--no-audit', '--no-fund'], cwd=frontend, check=True)
+    if force or installed.get('build') != fingerprint or not (output / 'index.html').is_file():
+        subprocess.run([npm, 'run', 'build'], cwd=frontend, check=True)
+    stamp.write_text(json.dumps(dict(lock=lock, build=fingerprint, modules=digest(local_lock.read_bytes()))))
+    return output
+
+
+def serve(launcher, *, no_browser=False, install=False, port=0):
     with (launcher.state_dir / 'setup.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            parser.exit(1, 'Gazebo setup is already open. Use its browser tab or stop that launcher.\n')
+            raise SetupError('This launcher is already open. Use its browser tab or stop it first.') from None
         launcher.clear_client()
-        with ThreadingHTTPServer(('127.0.0.1', 0), make_handler(launcher)) as server:
+        frontend = prepare_frontend(launcher.state_dir, install) if launcher.lightweight else None
+        launcher.start_monitoring()
+        with ThreadingHTTPServer(('127.0.0.1', port), make_handler(launcher, frontend)) as server:
             url = f'http://127.0.0.1:{server.server_port}'
-            print(f'Gazebo setup is open at {url}. Press Ctrl+C to stop.', flush=True)
-            if not args.no_browser:
+            label = 'RescueTwin viewer' if launcher.lightweight else 'Gazebo setup'
+            print(f'{label} is open at {url}. Press Ctrl+C to stop.', flush=True)
+            if not no_browser:
                 Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+
+            def terminate(*_):
+                raise KeyboardInterrupt
+
+            previous = signal.signal(signal.SIGTERM, terminate)
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
                 pass
             finally:
+                signal.signal(signal.SIGTERM, previous)
                 session = launcher.stop()
                 if session and session.worker:
                     session.worker.join()
+                if launcher.sentry:
+                    launcher.sentry.flush(timeout=2)
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--headless', action='store_true', help='Launch without Gazebo and RViz windows')
+    parser.add_argument('--no-browser', action='store_true', help='Print the setup URL without opening it')
+    args = parser.parse_args()
+    if __package__:
+        from .bringup import ensure_monitoring_python
+    else:
+        from bringup import ensure_monitoring_python
+    ensure_monitoring_python()
+    ros_data = ROOT / 'data/ros2_sim'
+    bundle_root = Path(os.environ.get('RESCUETWIN_DATA', ROOT / 'data/prepared'))
+    try:
+        serve(Launcher(ros_data, bundle_root, args.headless), no_browser=args.no_browser)
+    except (SetupError, OSError) as error:
+        parser.exit(1, f'{error}\n')
 
 
 if __name__ == '__main__':

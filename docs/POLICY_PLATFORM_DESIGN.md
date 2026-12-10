@@ -1,5 +1,7 @@
 # RescueTwin policy platform design proposal
 
+Historical design proposal. See [Architecture](ARCHITECTURE.md) and [Algorithm integration](ALGORITHM_INTEGRATION.md) for current behavior.
+
 RescueTwin’s next milestone is a local simulator where a developer can run their own search, navigation, or perception policy on one reference robot and compare it with a built-in baseline. The first release should exercise the parts of motion and sensing that change policy outcomes: turning, stopping, getting blocked, losing visibility, missing a frame, and replanning while conditions change. Keep one floor, known localization, and the existing human escort constraints.
 
 ## Reference robots

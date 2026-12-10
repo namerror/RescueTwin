@@ -116,7 +116,8 @@ def test_export_command_never_bootstraps_or_starts_services(tmp_path, monkeypatc
     bundle(tmp_path, annotation=recipe())
     monkeypatch.setattr(sys, 'argv', ['bringup', '--export-scenes', str(tmp_path/'share.json')])
     monkeypatch.setattr(b, 'bootstrap', lambda *a: pytest.fail('no install'))
-    monkeypatch.setattr(b, 'serve', lambda *a: pytest.fail('no startup'))
+    from scripts import gazebo_setup
+    monkeypatch.setattr(gazebo_setup, 'serve', lambda *a, **kw: pytest.fail('no startup'))
     monkeypatch.chdir(tmp_path)
     b.main()
     assert json.loads((tmp_path/'share.json').read_text()) == manifest('m')

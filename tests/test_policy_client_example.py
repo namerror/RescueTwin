@@ -89,3 +89,64 @@ def test_cli_reports_stale_run_without_printing_token(tmp_path, monkeypatch, cap
     output = capsys.readouterr()
     assert 'Check the active run or client file' in output.err
     assert token not in output.err + output.out
+
+
+def test_pose_waits_for_a_ready_frame_before_taking_the_lease(monkeypatch, capsys):
+    client = policy_client.Client({'url': 'http://127.0.0.1/run', 'token': 'test-token'})
+    args = policy_client.parse_args(['pose', '3.2', '1.5', '0', '--require-rgbd'])
+    observation = dict(pose={'x': 1}, hazard=None, rgbd={'status': 'stale'}, observation_seq=4)
+    frames = iter([{'status': 'stale', 'frame': None},
+                   {'status': 'ready', 'frame': {'stamp_ns': 42, 'width': 320, 'height': 240}}])
+    requests = []
+
+    def respond(route, payload=None, **_kwargs):
+        requests.append((route, payload))
+        if route == '/observations':
+            return observation
+        if route == '/frames/latest':
+            return next(frames)
+        if route == '/lease':
+            return {'lease_id': 'test-lease'}
+        return {'status': 'succeeded'}
+
+    monkeypatch.setattr(client, 'request', respond)
+    monkeypatch.setattr(policy_client.time, 'sleep', lambda _: None)
+    assert policy_client.run(client, args) == 0
+    assert [route for route, _ in requests] == [
+        '/observations', '/frames/latest', '/frames/latest', '/lease',
+        '/observations', '/commands', '/commands',
+    ]
+    assert [payload['type'] for route, payload in requests if route == '/commands'] == [
+        'navigate_to_pose', 'stop',
+    ]
+    assert 'RGB-D frame 42 ns, 320 × 240' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('status', ['missing', 'stale'])
+def test_rgbd_timeout_leaves_motion_lease_free(status, monkeypatch):
+    client = policy_client.Client({'url': 'http://127.0.0.1/run', 'token': 'test-token'})
+    args = policy_client.parse_args(['pose', '3.2', '1.5', '0', '--require-rgbd'])
+    observation = dict(pose={'x': 1}, hazard=None, rgbd={'status': status}, observation_seq=4)
+    routes = []
+    now = 0.
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def respond(route, payload=None, *, timeout=2):
+        routes.append(route)
+        if route == '/observations':
+            return observation
+        assert route == '/frames/latest'
+        assert 0 < timeout <= 2
+        return {'status': status, 'frame': None}
+
+    monkeypatch.setattr(client, 'request', respond)
+    monkeypatch.setattr(policy_client.time, 'monotonic', lambda: now)
+    monkeypatch.setattr(policy_client.time, 'sleep', sleep)
+    with pytest.raises(policy_client.PolicyError, match='No fresh RGB-D frame within 10 seconds'):
+        policy_client.run(client, args)
+    assert now == 10.
+    assert '/frames/latest' in routes
+    assert client.lease is None

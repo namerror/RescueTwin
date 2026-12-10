@@ -6,7 +6,13 @@ build-backend = "setuptools.build_meta"
 name = "rescuetwin"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "websockets>=13,<17", "numpy>=1.26"]
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+    "websockets>=13,<17",
+    "numpy>=1.26",
+    "sentry-sdk>=3.0.2,<4",
+]
 
 [project.optional-dependencies]
 vision = ["ultralytics>=8.3", "Pillow>=10"]

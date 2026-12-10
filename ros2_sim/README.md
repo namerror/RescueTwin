@@ -50,40 +50,10 @@ See the [Gazebo command-line reference](ADVANCED.md) for headless setup, custom 
 
 ## Use your own policy
 
-Start with `Client.from_descriptor()` in the [Python example](examples/policy_client.py).
-It reads `data/ros2_sim/launcher/policy-client.json`, the stable path shown in the
-setup screen, and attaches the bearer token to requests. Pass a descriptor path
-to `Client.from_descriptor(path)` or use `--client PATH` on the command line to
-select a specific run. Keep the descriptor local. The API is intended for a
-trusted developer on the same machine.
-
-| Route relative to the run URL | Method | What to send or read |
-| --- | --- | --- |
-| `/map` | GET | Static map origin, size, resolution, and blocked `[column, row]` cells. |
-| `/observations` | GET | Observation sequence, simulation timestamp in nanoseconds, pose, twist, local heat and smoke, and camera status. |
-| `/frames/latest` | GET | A synchronized RGB-D frame when `ready`. A `missing` or `stale` response carries no frame. |
-| `/thermal/latest` | GET | A 160 × 120 provisional thermal frame when `ready`, encoded as unsigned 16-bit values at 0.01 K per count. |
-| `/lease` | POST | Send `{}` to acquire the one-second motion lease or `{"lease_id":"…"}` to renew it. |
-| `/commands` | POST | Send a unique `command_id`, `lease_id`, recent `observation_seq`, and a command type from the list below. |
-| `/commands/{command_id}` | GET | Command status, reason, and requested and applied velocity as `[m/s, rad/s]`. |
-
-- `navigate_to_pose` takes `x`, `y`, and `yaw`. Renew the lease while waiting for completion.
-- `velocity` takes `linear_mps` (up to ±0.15 m/s) and `angular_radps` (up to ±1 rad/s).
-  Send a fresh command at about 10 Hz. Each command expires after 250 ms.
-- `stop` takes no motion fields. A new command supersedes the current one. Switching
-  control modes inserts one zero-motion tick. HTTP 409 indicates a conflict such as
-  an expired lease or stale observation sequence.
-
-Frames include the capture timestamp, camera intrinsics, and fixed mount. RGB is
-base64-encoded packed RGB8. Depth is base64-encoded little-endian float32 in metres,
-with zero for invalid pixels. Both arrays are row-major. The camera renders flame
-and smoke particles in ignition runs and reports `gazebo_particle_rgbd` as frame
-provenance. Particles can scatter some depth returns. The local probes report
-normalized floor heat and lower-layer smoke. Gazebo advances the hazard field
-from its clock in 0.2-second steps. Existing clear-air runs and newly generated
-clear-air or hazard runs use the renderer selected in their prepared world.
-The API exposes observations and static map data. Evaluator state stays on the
-operator side.
+Follow the [algorithm integration guide](../docs/ALGORITHM_INTEGRATION.md) for a
+public-floor walkthrough, the HTTP and ROS 2 references, and instructions for
+running your own controller. The Python example automatically uses the active
+policy client file shown in the setup screen.
 
 The thermal view uses a fixed grayscale display range of 5–45 °C. The human mesh
 has a uniform apparent surface temperature of 32 °C as a simulation assumption.

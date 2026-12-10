@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from .core import Scene, fixture
+from .scene_geometry import Scene
 
 DATA = Path(os.environ.get('RESCUETWIN_DATA', Path(__file__).resolve().parent.parent / 'data' / 'prepared'))
 BUNDLE_FILES = {'mesh.gltf': 'model/gltf+json', 'floor.png': 'image/png', 'preview.png': 'image/png'}
@@ -44,6 +44,8 @@ def load_bundle(directory: Path) -> Scene:
 
 
 def available() -> dict[str, Scene]:
+    from .core import fixture
+
     scenes = {}
     if DATA.is_dir():
         for path in sorted(DATA.glob('*/bundle/scene.json')):

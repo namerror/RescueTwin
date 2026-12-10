@@ -222,7 +222,7 @@ def add_human(world, grid, cell, *, public_floor_view):
 
 
 def prepare(output, models, floor, ignitions, seed, *, thermal=None, thermal_disabled=False,
-            human_cell=None, human_mesh=None):
+            human_cell=None, human_mesh=None, viewer_human_pose=False):
     if output.exists():
         raise ValueError('choose a fresh output directory')
     if thermal and (floor is not None or ignitions):
@@ -254,6 +254,10 @@ def prepare(output, models, floor, ignitions, seed, *, thermal=None, thermal_dis
     validate_human_cell(scene, blocked, spawn_cell, human_cell)
     if human_cell is not None:
         add_human(world, grid, human_cell, public_floor_view=floor is None)
+        if viewer_human_pose:
+            plugin = element(world, 'plugin', filename='libviewer_human_pose.so',
+                             name='rescuetwin::ViewerHumanPose')
+            element(plugin, 'output', str(output.resolve() / 'viewer-human-pose.json'))
     config = dict(
         map=dict(width=grid['width'], height=grid['height'], resolution=grid['resolution'],
                  origin=grid['origin'], blocked=sorted(blocked), frame='map'),

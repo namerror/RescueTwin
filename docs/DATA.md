@@ -10,9 +10,9 @@ The demo uses data supplied by Matterport/CoStar for the hackathon. **That data 
 | CoStar building/property data | **Apartment listing** (`apartment-listing`) | Corroborates the matched apartment floor plan and capacity; conflicts disable capacity-based presets. |
 | CoStar building/property data | **Residential listings** (`residential-listings`) | MLS home characteristics, matched Matterport media, and residential context. |
 | CoStar building/property data | **Residential listing features** (`residential-listing-features`) | Reported fixtures such as gas appliances and fire-sprinkler indicators, where explicitly present. |
-| Matterport 3D digital twins | **Model API** (GraphQL), floor/room spatial information, schematic floor plans, **MatterPak bundles** | Metric scan geometry, room boundaries, textured OBJ/MTL assets, navigation preparation, and browser-rendered RGB-D. |
+| Matterport 3D digital twins | **Model API** (GraphQL), floor/room spatial information, schematic floor plans, **MatterPak bundles** | Metric scan geometry, room boundaries, textured OBJ/MTL assets, navigation preparation, and Gazebo-rendered RGB-D. |
 
-CoStar context supplies building-use search priors and hypothetical scenario inputs; Matterport supplies spatial environments. Fixture indicators are building/home-level reports, not verified fixture locations or operational conditions. Commercial listings, tenant/company records, and sale comps are not active mission inputs. Vexcel is deferred. The workbench renders imported assets using Three.js; it does not embed the Matterport browser SDK.
+CoStar building context and provenance are retained in prepared bundles. Matterport supplies the spatial environments rendered by Gazebo and the Three.js viewer. Fixture indicators are building-level reports. They do not establish fixture locations or operating conditions.
 
 ## Supply authorized local inputs
 
@@ -37,16 +37,16 @@ Create `.env` from `.env.example` without replacing an existing configuration. C
 
 The manifest contains model IDs, reviewed annotations, and a default model; it contains no downloaded assets or credentials. Import validates the full manifest, prepares missing scenes, and starts only when every scene succeeds. Missing assets require your own Matterport access and the local CoStar kit. Failed preparation preserves previously published bundles; retry after correcting the failure.
 
-Set `RESCUETWIN_MODEL_ID` in ignored `.env` to the desired imported model for later launches:
+Run either launcher and select the prepared floor in its picker. The lightweight launcher can use `RESCUETWIN_MODEL_ID` from ignored `.env` for its initial selection and remembers subsequent selections.
 
 ```bash
 ./setup.sh
-./setup.sh --install  # resynchronize dependencies after dependency changes
+./setup.sh --gazebo
 ```
 
 A complete validated cached bundle needs neither sponsor credentials nor the kit to launch. Cached bundles live under `data/prepared/`; imported annotations are embedded in `bundle/scene.json` and take precedence over `scenes/` annotations. To revise an imported recipe, edit the private manifest and import again.
 
-Backend and frontend default to localhost ports 8000 and 5173. Configure `RESCUETWIN_BACKEND_PORT` and `RESCUETWIN_FRONTEND_PORT` in `.env` if needed. Exported environment values take precedence. `.env` accepts literal assignments, not shell commands or interpolation. The local server has no authentication; bind it to localhost.
+The local viewer binds to loopback and chooses a free port. Set `RESCUETWIN_FRONTEND_PORT` for a fixed port if required. Exported environment values take precedence in the lightweight launcher. `.env` accepts literal assignments.
 
 ## Prepare or share a scene
 
@@ -75,9 +75,3 @@ Export checks local assets without downloading them. Recipients supply their own
 Commercial joins use CSV `PropertyId` → Commercial property `id`, verified against the exact Matterport attachment `videoKey`. Apartment floor plans join `apartmentModels[].id` → `propertyApartment.models[].id`. Residential joins use CSV `ListingId` → Residential listings `id` and matching media `videoKey`; Residential listing features joins on that same listing ID. `ResidentialListingId` groups listings and is not the MLS record key. Never match a floor plan by address alone.
 
 Local provenance preserves source ID, record type, field path, units, and derivation. Missing/null values and enum 0 follow the schema. Marketed capacity is not live occupancy, structural material is not interior fuel, and unknown sprinkler status is not false. Sponsor contact details are excluded from mission context.
-
-## Optional Gemini
-
-Set server-side `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in `.env`, restart, select **Gemini**, and start a mission. Setup installs the agent extra; manual installs need `pip install -e '.[agent]'`. The interactive supervisor uses observations and controller-validated goals, with deterministic fallback. Never include the API key in browser code.
-
-Tool-backed campaign experiments are separate from interactive missions. They require a new explicitly approved local campaign configuration, account quota information, and a budget. Completed campaigns cannot be reopened by merely replaying recordings. Documentation builds and replay capture require no model calls.
